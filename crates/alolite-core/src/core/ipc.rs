@@ -15,7 +15,7 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{ChatMessage, LinkMetadata, StickerItem, StickerPackInfo, Thread};
-use crate::protocol::social::{FriendshipStatus, PhoneLookupResult};
+use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
 use crate::services::updater::UpdateCheckResult;
 
@@ -214,6 +214,7 @@ pub enum CoreEventDto {
         status: FriendshipStatus,
         online: Option<(bool, String)>,
     },
+    FriendRequestsLoaded(Vec<IncomingFriendRequest>),
     QuoteSent {
         client_message_id: String,
         thread_id: String,
@@ -438,6 +439,7 @@ impl From<CoreEvent> for CoreEventDto {
                 status,
                 online,
             },
+            CoreEvent::FriendRequestsLoaded(requests) => Self::FriendRequestsLoaded(requests),
             CoreEvent::QuoteSent {
                 client_message_id,
                 thread_id,
@@ -916,6 +918,7 @@ pub enum CoreCommand {
         user_id: String,
         user_name: String,
     },
+    GetFriendRequests,
     DownloadFile {
         url: String,
         file_name: String,
