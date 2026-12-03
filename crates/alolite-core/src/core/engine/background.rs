@@ -352,7 +352,11 @@ impl CoreEngine {
             } => {
                 let s_sync = s_snap.clone();
                 let engine = Arc::clone(self);
+                let expected_epoch = self.store.current_epoch();
                 tokio::spawn(async move {
+                    if engine.store.current_epoch() != expected_epoch {
+                        return;
+                    }
                     let status_dl =
                         format!("Đang tải và giải mã gói đồng bộ tin nhắn ({file_name})…");
                     engine
@@ -372,6 +376,9 @@ impl CoreEngine {
                     {
                         Ok(count) => {
                             engine.sync_state.add_mobile_imported_count(count);
+                            if engine.store.current_epoch() != expected_epoch {
+                                return;
+                            }
                             let note =
                                 format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
                             engine
@@ -401,7 +408,11 @@ impl CoreEngine {
             } => {
                 let s_sync = s_snap.clone();
                 let engine = Arc::clone(self);
+                let expected_epoch = self.store.current_epoch();
                 tokio::spawn(async move {
+                    if engine.store.current_epoch() != expected_epoch {
+                        return;
+                    }
                     if batch_type == 2 {
                         let note =
                             "Đang giải mã thông tin phiên đồng bộ từ điện thoại…".to_string();
@@ -427,6 +438,9 @@ impl CoreEngine {
                         {
                             Ok(count) => {
                                 engine.sync_state.add_mobile_imported_count(count);
+                                if engine.store.current_epoch() != expected_epoch {
+                                    return;
+                                }
                                 let fin =
                                     format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
                                 engine
