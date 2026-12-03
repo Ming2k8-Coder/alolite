@@ -686,3 +686,72 @@ async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_im
         .count();
     assert_eq!(finished_after, 1);
 }
+
+#[tokio::test]
+async fn mobile_sync_control_tasks_drop_stale_epoch_events_on_account_switch() {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
+    impl CoreEventSink for CollectSink {
+        fn emit(&self, event: CoreEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::common::data_dir::AppPaths::new(dir.path());
+    let mut session = Session::new(paths, false, false).unwrap();
+    session.imei = "device-a".into();
+    let s_snap = session.clone();
+
+    let events = Arc::new(StdMutex::new(Vec::new()));
+    let engine = CoreEngine::builder(session)
+        .in_memory()
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .sink(Arc::new(CollectSink(Arc::clone(&events))))
+        .build();
+
+    engine.sync_state.arm_auto_phone_sync();
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::TransferAfterLogin {
+                temp_key: "tk-acc1".into(),
+                imei: Some("device-a".into()),
+            },
+        )
+        .await;
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::BackupReady {
+                url: "http://127.0.0.1:1/stale-backup".into(),
+                file_name: "stale.zip".into(),
+                encrypted_key: "bad-key".into(),
+                raw_uid: None,
+                is_last: true,
+            },
+        )
+        .await;
+    engine
+        .handle_sync_control_event(
+            &s_snap,
+            MobileSyncControlEvent::SyncV2Batch {
+                url: "http://127.0.0.1:1/stale-v2".into(),
+                sync_id: "sync-stale".into(),
+                batch_type: 1,
+                is_last: true,
+            },
+        )
+        .await;
+
+    // Immediately bump epoch to simulate switching to Account 2 before spawned tasks execute.
+    engine.store.switch_account("uin_account_2");
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "stale Account 1 sync tasks must not emit events into Account 2"
+    );
+}

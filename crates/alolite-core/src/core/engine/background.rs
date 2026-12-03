@@ -30,6 +30,7 @@ async fn compose_import_mobile_backup(
     s: &Session,
     sync_state: &SyncState,
     store: &StoreHandle,
+    expected_epoch: u64,
     url: &str,
     encrypted_key: &str,
     raw_uid: Option<i64>,
@@ -48,11 +49,10 @@ async fn compose_import_mobile_backup(
         .as_ref()
         .map(|l| l.display_name.clone())
         .unwrap_or_else(|| "Tôi".into());
-    let epoch = store.current_epoch();
     let (total_imported, mut hydrated_threads) = store
         .commit_mobile_backup_for(
             &uin,
-            epoch,
+            expected_epoch,
             my_name,
             conv_archives,
             fid_map,
@@ -60,13 +60,21 @@ async fn compose_import_mobile_backup(
             raw_uid,
         )
         .await?;
+    if store.current_epoch() != expected_epoch {
+        return Ok(0);
+    }
     resolve_thread_names(s, &mut hydrated_threads).await;
+    if store.current_epoch() != expected_epoch {
+        return Ok(0);
+    }
     store
         .persist_resolved_names_for(&uin, hydrated_threads)
         .await;
     let _ = clean_sync(s, &downloaded.pub_key_b64).await;
-    sync_state.set_latest_mobile_temp_key("");
-    sync_state.clear_sync_keys();
+    if store.current_epoch() == expected_epoch {
+        sync_state.set_latest_mobile_temp_key("");
+        sync_state.clear_sync_keys();
+    }
     Ok(total_imported)
 }
 
@@ -74,6 +82,7 @@ async fn compose_import_sync_v2_messages(
     s: &Session,
     sync_state: &SyncState,
     store: &StoreHandle,
+    expected_epoch: u64,
     url: &str,
 ) -> Result<usize> {
     let partitions = fetch_sync_v2_messages(s, url).await?;
@@ -83,12 +92,13 @@ async fn compose_import_sync_v2_messages(
         .as_ref()
         .map(|l| l.display_name.clone())
         .unwrap_or_else(|| "Tôi".into());
-    let epoch = store.current_epoch();
     let count = store
-        .commit_sync_v2_messages_for(&uin, epoch, my_name, partitions)
+        .commit_sync_v2_messages_for(&uin, expected_epoch, my_name, partitions)
         .await?;
-    if let Some(pub_k) = sync_state.get_sync_public_key() {
-        let _ = clean_sync(s, &pub_k).await;
+    if store.current_epoch() == expected_epoch {
+        if let Some(pub_k) = sync_state.get_sync_public_key() {
+            let _ = clean_sync(s, &pub_k).await;
+        }
     }
     Ok(count)
 }
@@ -275,8 +285,15 @@ impl CoreEngine {
                     self.sync_state.set_latest_mobile_temp_key(&temp_key);
                     if !temp_key.is_empty() && self.sync_state.take_pending_auto_phone_sync() {
                         let engine = Arc::clone(self);
+                        let expected_epoch = self.store.current_epoch();
                         tokio::spawn(async move {
+                            if engine.store.current_epoch() != expected_epoch {
+                                return;
+                            }
                             let threads = engine.list_threads(MessageStore::PRELOAD_MSGS).await;
+                            if engine.store.current_epoch() != expected_epoch {
+                                return;
+                            }
                             engine.sync_phone_messages(threads, true).await;
                         });
                     }
@@ -368,6 +385,7 @@ impl CoreEngine {
                         &s_sync,
                         &engine.sync_state,
                         &engine.store,
+                        expected_epoch,
                         &url,
                         &encrypted_key,
                         raw_uid,
@@ -375,21 +393,26 @@ impl CoreEngine {
                     .await
                     {
                         Ok(count) => {
-                            engine.sync_state.add_mobile_imported_count(count);
                             if engine.store.current_epoch() != expected_epoch {
                                 return;
                             }
+                            engine.sync_state.add_mobile_imported_count(count);
                             let note =
                                 format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
                             engine
                                 .sync_state
                                 .set_last_mobile_sync_status(Some(note.clone()));
                             engine.emit(CoreEvent::StatusUpdate(note));
-                            engine.emit(CoreEvent::ThreadsUpdated(
-                                engine.store.load_cached_threads().await,
-                            ));
+                            let threads = engine.store.load_cached_threads().await;
+                            if engine.store.current_epoch() != expected_epoch {
+                                return;
+                            }
+                            engine.emit(CoreEvent::ThreadsUpdated(threads));
                         }
                         Err(e) => {
+                            if engine.store.current_epoch() != expected_epoch {
+                                return;
+                            }
                             let err_note =
                                 format!("Không thể giải mã gói đồng bộ ({file_name}): {e}");
                             engine
@@ -432,26 +455,32 @@ impl CoreEngine {
                             &s_sync,
                             &engine.sync_state,
                             &engine.store,
+                            expected_epoch,
                             &url,
                         )
                         .await
                         {
                             Ok(count) => {
-                                engine.sync_state.add_mobile_imported_count(count);
                                 if engine.store.current_epoch() != expected_epoch {
                                     return;
                                 }
+                                engine.sync_state.add_mobile_imported_count(count);
                                 let fin =
                                     format!("Đã đồng bộ thành công {count} tin nhắn từ điện thoại");
                                 engine
                                     .sync_state
                                     .set_last_mobile_sync_status(Some(fin.clone()));
                                 engine.emit(CoreEvent::StatusUpdate(fin));
-                                engine.emit(CoreEvent::ThreadsUpdated(
-                                    engine.store.load_cached_threads().await,
-                                ));
+                                let threads = engine.store.load_cached_threads().await;
+                                if engine.store.current_epoch() != expected_epoch {
+                                    return;
+                                }
+                                engine.emit(CoreEvent::ThreadsUpdated(threads));
                             }
                             Err(e) => {
+                                if engine.store.current_epoch() != expected_epoch {
+                                    return;
+                                }
                                 let err = format!("Lỗi giải mã tin nhắn Sync v2 ({sync_id}): {e}");
                                 engine
                                     .sync_state
