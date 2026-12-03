@@ -689,6 +689,7 @@ async fn transfer_after_login_triggers_auto_sync_only_when_armed_and_matching_im
 
 #[tokio::test]
 async fn mobile_sync_control_tasks_drop_stale_epoch_events_on_account_switch() {
+    use crate::sync::MobileSyncControlEvent;
     use std::sync::{Arc, Mutex as StdMutex};
 
     struct CollectSink(Arc<StdMutex<Vec<CoreEvent>>>);
@@ -699,6 +700,7 @@ async fn mobile_sync_control_tasks_drop_stale_epoch_events_on_account_switch() {
     }
 
     let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("sync-epoch-test.db").to_string_lossy().into_owned();
     let paths = crate::common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths, false, false).unwrap();
     session.imei = "device-a".into();
@@ -706,7 +708,7 @@ async fn mobile_sync_control_tasks_drop_stale_epoch_events_on_account_switch() {
 
     let events = Arc::new(StdMutex::new(Vec::new()));
     let engine = CoreEngine::builder(session)
-        .in_memory()
+        .db_path(&db_path)
         .call_audio_mode(crate::core::CallAudioMode::Null)
         .persist_settings(false)
         .sink(Arc::new(CollectSink(Arc::clone(&events))))
