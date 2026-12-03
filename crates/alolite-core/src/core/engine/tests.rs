@@ -729,8 +729,8 @@ async fn mobile_sync_control_tasks_drop_stale_epoch_events_on_account_switch() {
                 url: "http://127.0.0.1:1/stale-backup".into(),
                 file_name: "stale.zip".into(),
                 encrypted_key: "bad-key".into(),
+                checksum: String::new(),
                 raw_uid: None,
-                is_last: true,
             },
         )
         .await;
