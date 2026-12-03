@@ -104,6 +104,7 @@ impl CoreEngine {
 
     pub(super) async fn handle_expired_session(self: &Arc<Self>, message: &str) {
         self.set_session_verified(false);
+        self.sync_state.disarm_auto_phone_sync();
         self.store.switch_account("");
         self.set_known_threads(Vec::new());
         {
@@ -368,6 +369,7 @@ impl CoreEngine {
             *ps = persisted_ps.unwrap_or_default();
         }
         self.set_session_verified(true);
+        self.sync_state.arm_auto_phone_sync();
         let _ = save_current_account_snapshot(&self.paths, &uin);
         let name = s
             .login
@@ -426,6 +428,7 @@ impl CoreEngine {
 
     pub async fn logout(&self) {
         self.set_session_verified(false);
+        self.sync_state.disarm_auto_phone_sync();
         self.store.switch_account("");
         self.set_known_threads(Vec::new());
         let cur_uin = {
