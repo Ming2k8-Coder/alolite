@@ -8,7 +8,7 @@
 - Relates to: # <!-- If referencing an issue without closing -->
 - None <!-- If standalone change -->
 
-## Verification & Evidence
+## Evidence
 
 - **Platform(s) Tested**:
   - Architecture: [ ] x86_64 [ ] aarch64

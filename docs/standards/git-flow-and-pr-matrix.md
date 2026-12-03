@@ -47,56 +47,17 @@ Rules:
 
 ## 3. Adaptive 3-tier PR matrix
 
-| Tier                   | Scope & risk                                                       | Requirements                                                                             |
-| :--------------------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
-| **Tier 1: Patch**      | Typo, comment, docs, dependency bump with no API change.           | One-sentence summary, CI green.                                                          |
-| **Tier 2: Standard**   | Feature, bugfix, refactor, test.                                   | Conventional Commits, 5-section PR body, tests pass, no new clippy warnings.             |
-| **Tier 3: Enterprise** | Protocol/cipher/schema change, breaking change, release packaging. | Atomic commits, ADR/RFC link, protocol evidence, human audit, manual verification steps. |
+| Tier                   | Scope & risk                                                       | Requirements                                                                                                   |
+| :--------------------- | :----------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **Tier 1: Patch**      | Typo, comment, docs, dependency bump with no API change.           | One-sentence summary, CI green.                                                                                |
+| **Tier 2: Standard**   | Feature, bugfix, refactor, test.                                   | Conventional Commits, PR body matching `.github/PULL_REQUEST_TEMPLATE.md`, tests pass, no new clippy warnings. |
+| **Tier 3: Enterprise** | Protocol/cipher/schema change, breaking change, release packaging. | Atomic commits, ADR/RFC link, protocol evidence, human audit, manual verification steps.                       |
 
 ### Standard PR body schema (`.github/PULL_REQUEST_TEMPLATE.md`)
 
-Every PR opened against `main` must follow the 5-section schema in `.github/PULL_REQUEST_TEMPLATE.md`:
+Every PR opened against `main` must follow [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md) as the single source of truth (`## Summary`, `## Context`, `## Evidence`, `## Checklist`). Do not duplicate the template inline in documentation.
 
-```markdown
-## Summary
-
-<!-- Concise explanation of what this PR changes and the technical rationale -->
-
-## Context
-
-- Resolves: # <!-- If closing an issue, e.g. Resolves: #123 -->
-- Relates to: # <!-- If referencing an issue without closing -->
-- None <!-- If standalone change -->
-
-## Type
-
-- [ ] feat: New feature
-- [ ] fix: Bug fix
-- [ ] refactor: Code refactoring
-- [ ] perf: Performance improvement
-- [ ] test: Testing updates
-- [ ] docs: Documentation update
-- [ ] ci: CI/CD or workflow update
-- [ ] chore: Maintenance or dependencies
-
-## Verification & Evidence
-
-- **Platform(s) Tested**:
-  - Architecture: [ ] x86_64 [ ] aarch64
-  - Display Server: [ ] Wayland [ ] X11
-  - Distribution: <!-- e.g. Arch, Ubuntu 24.04, Fedora 40 -->
-- **Evidence**:
-  - Output / Screenshots / Test logs: <!-- Attach screenshots for UI changes, or paste cargo test output -->
-
-## Checklist
-
-- [ ] `cargo test` passes locally.
-- [ ] No proprietary binaries, secrets, or generated files (`target/`, `dist/`, `session*.json`) are committed.
-- [ ] No RE code violates the Clean-Room & IP guidelines in `LEGAL.md` and `docs/standards/compliance-and-ip.md`.
-- [ ] Documentation updated if introducing new features, flags, or configuration options.
-```
-
-Tier 3 also requires an ADR link in `## Summary`, a protocol capture or evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes under `## Verification & Evidence`.
+Tier 3 also requires an ADR link in `## Summary`, a protocol capture or evidence reference (`re-notes/...`), and a rollback note for schema or protocol changes under `## Evidence`.
 
 ## 4. Human audit and verification protocol
 
