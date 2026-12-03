@@ -700,7 +700,11 @@ async fn mobile_sync_control_tasks_drop_stale_epoch_events_on_account_switch() {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("sync-epoch-test.db").to_string_lossy().into_owned();
+    let db_path = dir
+        .path()
+        .join("sync-epoch-test.db")
+        .to_string_lossy()
+        .into_owned();
     let paths = crate::common::data_dir::AppPaths::new(dir.path());
     let mut session = Session::new(paths, false, false).unwrap();
     session.imei = "device-a".into();
