@@ -179,6 +179,25 @@ pub fn extract_mute_map(
     Some(map)
 }
 
+pub(crate) fn build_set_mute_body(
+    thread_id: &str,
+    is_group: bool,
+    duration_sec: i64,
+    mute: bool,
+    start_time: i64,
+    imei: &str,
+) -> Value {
+    let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
+    serde_json::json!({
+        "toid": clean,
+        "duration": if mute { duration_sec } else { -1 },
+        "action": if mute { 1 } else { 3 },
+        "startTime": start_time,
+        "muteType": if is_group { 2 } else { 1 },
+        "imei": imei
+    })
+}
+
 pub async fn set_mute_conversation(
     s: &crate::protocol::session::Session,
     thread_id: &str,
@@ -187,15 +206,14 @@ pub async fn set_mute_conversation(
     mute: bool,
 ) -> anyhow::Result<crate::protocol::wire::ActionAck> {
     crate::protocol::wire::require_login(s)?;
-    let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
-    let body = serde_json::json!({
-        "toid": clean,
-        "duration": duration_sec,
-        "action": if mute { 1 } else { 2 },
-        "startTime": crate::clock::unix_now(),
-        "muteType": if is_group { 2 } else { 1 },
-        "imei": s.imei
-    });
+    let body = build_set_mute_body(
+        thread_id,
+        is_group,
+        duration_sec,
+        mute,
+        crate::clock::unix_now(),
+        &s.imei,
+    );
     let dec = s
         .api_post(crate::protocol::registry::social::SET_MUTE, Some(&body))
         .await?;
@@ -484,5 +502,29 @@ mod tests {
         assert_eq!(events[1].thread_id, "g987654321");
         assert_eq!(events[1].muted_until, Some(now + 3600));
         assert!(!events[2].muted);
+    }
+
+    #[test]
+    fn set_mute_body_uses_action_3_and_forever_duration_when_unmuting() {
+        let dm = build_set_mute_body("10001", false, 0, false, 1700000000, "test-imei");
+        assert_eq!(dm["toid"], "10001");
+        assert_eq!(dm["action"], 3);
+        assert_eq!(dm["duration"], -1);
+        assert_eq!(dm["muteType"], 1);
+
+        let grp = build_set_mute_body("g20002", true, 0, false, 1700000000, "test-imei");
+        assert_eq!(grp["toid"], "20002");
+        assert_eq!(grp["action"], 3);
+        assert_eq!(grp["duration"], -1);
+        assert_eq!(grp["muteType"], 2);
+    }
+
+    #[test]
+    fn set_mute_body_uses_action_1_and_duration_when_muting() {
+        let body = build_set_mute_body("g20002", true, 3600, true, 1700000000, "test-imei");
+        assert_eq!(body["toid"], "20002");
+        assert_eq!(body["action"], 1);
+        assert_eq!(body["duration"], 3600);
+        assert_eq!(body["muteType"], 2);
     }
 }

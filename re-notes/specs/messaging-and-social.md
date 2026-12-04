@@ -154,3 +154,8 @@ Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crat
 ## 7. Open Questions [U]
 
 - Complete per-field schemas for infrequently called `Group` (`57` endpoints) and `File` (`43` endpoints) families remain partially mapped and should be documented on demand as each command is exercised.
+
+### Mute / Unmute Notifications (`11288`, `/api/social/profile/setmute`)
+
+- **Mute:** `action = 1`, `duration = <seconds>` (`3600`, `14400`, or `-1` for indefinite), `muteType = 1` (1:1) or `2` (group), `toid = <clean_id>`.
+- **Unmute:** `action = 3`, `duration = -1` (sending `action = 2` or `duration = 0` fails with invalid parameter).
