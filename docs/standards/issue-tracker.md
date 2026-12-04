@@ -27,7 +27,7 @@ State lives in the issue itself (`open`/`closed`), PR links (`Fixes #<id>`) and 
 
 ### Type labels for Conventional Commits
 
-`type:feat`, `type:fix`, `type:refactor`, `type:perf`, `type:test`, `type:docs`, `type:chore`, `type:ci`, `type:style`, `type:task`.
+`type:feat`, `type:fix`, `type:refactor`, `type:perf`, `type:test`, `type:docs`, `type:chore`, `type:ci`, `type:style`, `type:task`, `type:epic` (parent issue decomposed into native sub-issues; exclude with `-label:type:epic`).
 
 ### Area scopes
 
