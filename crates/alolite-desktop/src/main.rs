@@ -56,14 +56,22 @@ async fn main() -> anyhow::Result<()> {
                 .and_then(|v| v.parse::<u16>().ok())
         });
 
-    let session = Session::new(paths, dump, dump_raw)?;
-
     let has_custom_profile = args.iter().any(|a| {
         a == "--profile"
             || a.starts_with("--profile=")
             || a == "--data-dir"
             || a.starts_with("--data-dir=")
     });
+    let window_state_filename = if has_custom_profile {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        paths.session_file().hash(&mut hasher);
+        format!(".window-state-{:016x}.json", hasher.finish())
+    } else {
+        ".window-state.json".to_string()
+    };
+
+    let session = Session::new(paths, dump, dump_raw)?;
 
     let mut builder = tauri::Builder::default();
     if !has_custom_profile {
@@ -78,6 +86,7 @@ async fn main() -> anyhow::Result<()> {
         .plugin(tauri_plugin_opener::init())
         .plugin(
             tauri_plugin_window_state::Builder::new()
+                .with_filename(window_state_filename)
                 .with_state_flags(WINDOW_STATE_FLAGS)
                 .build(),
         )
@@ -124,7 +133,10 @@ async fn main() -> anyhow::Result<()> {
                     .get_current()
                     .ok()
                     .flatten()
-                    .and_then(|urls| urls.into_iter().next())
+                    .and_then(|urls| {
+                        urls.into_iter()
+                            .find(|u| deep_link::is_zalo_uri(u.as_str()))
+                    })
                     .map(|u| u.to_string())
                     .or_else(|| {
                         deep_link::extract_first_zalo_url_from_args(args.iter().map(String::as_str))

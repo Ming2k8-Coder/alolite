@@ -110,7 +110,7 @@ pub fn extract_first_zalo_url_from_args<'a>(
     args.into_iter().find(|arg| is_zalo_uri(arg))
 }
 
-fn is_zalo_uri(raw: &str) -> bool {
+pub(crate) fn is_zalo_uri(raw: &str) -> bool {
     let trimmed = raw.trim();
     trimmed.len() >= 7
         && trimmed
