@@ -1,5 +1,6 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use alolite_core::core::ipc::{CoreCommand, CoreErrorDto};
 use alolite_core::services::account_manager::AccountProfile;
@@ -10,6 +11,40 @@ use tauri::State;
 
 pub struct AppCoreState {
     pub engine: Arc<CoreEngine>,
+}
+
+#[derive(Default)]
+pub struct DeepLinkState {
+    ready: AtomicBool,
+    pending_urls: Mutex<Vec<String>>,
+}
+
+impl DeepLinkState {
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+
+    pub fn enqueue(&self, urls: impl IntoIterator<Item = String>) {
+        let mut pending = self
+            .pending_urls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pending.extend(urls);
+    }
+
+    pub fn mark_ready_and_take(&self) -> Vec<String> {
+        self.ready.store(true, Ordering::Release);
+        let mut pending = self
+            .pending_urls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *pending)
+    }
+}
+
+#[tauri::command]
+pub fn take_pending_deep_links(state: State<'_, DeepLinkState>) -> Vec<String> {
+    state.mark_ready_and_take()
 }
 
 #[tauri::command]

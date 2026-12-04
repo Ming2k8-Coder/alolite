@@ -74,6 +74,15 @@ export const ipc = {
     return listen<CoreEventDto>("core-event", (ev) => handler(ev.payload));
   },
 
+  onDeepLink(handler: (urls: string[]) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) {
+      return Promise.reject(new Error("Ứng dụng cần chạy bên trong cửa sổ Tauri AloLite."));
+    }
+    return listen<string[]>("deep-link", (ev) => handler(ev.payload));
+  },
+
+  takePendingDeepLinks: () => call<string[]>("take_pending_deep_links"),
+
   dispatch,
 
   bootstrapState: () => call<CoreBootstrapSnapshot>("bootstrap_state"),
