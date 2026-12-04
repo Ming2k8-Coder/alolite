@@ -3,6 +3,7 @@ import { toast as sonnerToast } from "sonner";
 import { getIpcClient, setIpcErrorHandler } from "@/shared/api/ipc";
 import { checkForUpdates, downloadFile } from "@/shared/commands";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
+import { parseZaloDeepLink } from "@/shared/lib/deep-link";
 import { Card } from "@/shared/ui/card";
 import { ImageViewerModal } from "@/shared/ui/image-viewer-modal";
 import { Toaster } from "@/shared/ui/sonner";
@@ -26,6 +27,7 @@ import {
   bootstrapStores,
   dispatchCoreEvent,
   useAuthStore,
+  useChatStore,
   useMediaCacheStore,
   useSettingsStore,
   useUIStore,
@@ -69,7 +71,32 @@ export function App() {
     }
 
     let unlisten: (() => void) | undefined;
+    let unlistenDeepLink: (() => void) | undefined;
     let active = true;
+
+    const handleDeepLinks = (urls: string[]) => {
+      for (const rawUrl of urls) {
+        const action = parseZaloDeepLink(rawUrl);
+        if (!action) continue;
+        if (!useAuthStore.getState().loggedIn) {
+          useUIStore.getState().showToast("Vui lòng đăng nhập để mở liên kết Zalo.", "info");
+          break;
+        }
+        const ui = useUIStore.getState();
+        if (action.type === "open_thread") {
+          ui.setSettingsOpen(false);
+          ui.setActiveSection("chat");
+          useChatStore.getState().selectThread(action.threadId);
+        } else if (action.type === "navigate_section") {
+          ui.setSettingsOpen(false);
+          ui.setActiveSection(action.section);
+        } else if (action.type === "open_settings") {
+          ui.setSettingsOpen(true, action.tab);
+        } else {
+          ui.showToast(`Liên kết Zalo chưa được hỗ trợ: ${action.rawUrl}`, "info");
+        }
+      }
+    };
 
     void client
       .onCoreEvent((event) => {
@@ -85,6 +112,19 @@ export function App() {
       .catch((err) => setBootError(String(err)));
 
     void client
+      .onDeepLink((urls) => {
+        if (active) handleDeepLinks(urls);
+      })
+      .then((fn) => {
+        if (active) {
+          unlistenDeepLink = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch((err) => useUIStore.getState().showToast(String(err), "error"));
+
+    void client
       .bootstrapState()
       .then((snapshot) => {
         if (active) {
@@ -92,6 +132,14 @@ export function App() {
           if (snapshot.logged_in && snapshot.settings.auto_check_updates) {
             void checkForUpdates(true);
           }
+          void client
+            .takePendingDeepLinks()
+            .then((urls) => {
+              if (active && urls.length > 0) {
+                handleDeepLinks(urls);
+              }
+            })
+            .catch((err) => useUIStore.getState().showToast(String(err), "error"));
         }
       })
       .catch((err) => setBootError(String(err)));
@@ -99,6 +147,7 @@ export function App() {
     return () => {
       active = false;
       unlisten?.();
+      unlistenDeepLink?.();
       setIpcErrorHandler(null);
     };
   }, []);
