@@ -2027,7 +2027,23 @@ mod tests {
         engine
             .handle_voip_signal(&s_snap, test_signal(401, 6002, "peer-hist-1"))
             .await;
-        tokio::time::sleep(Duration::from_millis(160)).await;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let recorded = events.lock().unwrap().iter().any(|ev| {
+                    matches!(
+                        ev,
+                        CoreEvent::CallHistoryRecorded { thread_id, msg }
+                            if thread_id == "peer-hist-1" && msg.id == "call_6002"
+                    )
+                });
+                if engine.call_snapshot().phase == CallPhase::Idle && recorded {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("ring timeout should return to Idle and emit CallHistoryRecorded for call_6002");
         assert_eq!(engine.call_snapshot().phase, CallPhase::Idle);
 
         {
