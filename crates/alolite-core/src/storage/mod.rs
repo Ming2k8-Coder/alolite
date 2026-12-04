@@ -181,7 +181,15 @@ impl Drop for TempFileGuard {
 }
 
 fn migrate_plaintext_db_to_sqlcipher(path: &Path, key: &SqlCipherKey) -> Result<()> {
-    let _lock = MigrationFileLock::acquire(path)?;
+    let lock = MigrationFileLock::acquire(path)?;
+    migrate_plaintext_db_locked(path, key, &lock)
+}
+
+fn migrate_plaintext_db_locked(
+    path: &Path,
+    key: &SqlCipherKey,
+    _lock: &MigrationFileLock,
+) -> Result<()> {
     if !is_plaintext_sqlite_file(path) {
         return Ok(());
     }
@@ -333,14 +341,17 @@ fn configure_connection_pragmas(conn: &Connection, read_only: bool) -> Result<()
              PRAGMA cache_size = -16000;
              PRAGMA temp_store = MEMORY;",
         )?;
-        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-        let lower = mode.to_ascii_lowercase();
-        if lower != "wal" && lower != "memory" {
-            crate::logger::log_tag(
-                "storage",
-                crate::logger::LogLevel::Warn,
-                &format!("SQLite journal_mode fell back to '{mode}' instead of WAL"),
-            );
+        let current_mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+        if !current_mode.eq_ignore_ascii_case("wal") {
+            let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+            let lower = mode.to_ascii_lowercase();
+            if lower != "wal" && lower != "memory" {
+                crate::logger::log_tag(
+                    "storage",
+                    crate::logger::LogLevel::Warn,
+                    &format!("SQLite journal_mode fell back to '{mode}' instead of WAL"),
+                );
+            }
         }
     }
     Ok(())
@@ -361,8 +372,11 @@ impl MessageStore {
             .sqlcipher_key()
             .context("không thể lấy khóa SQLCipher từ OS Keyring")?;
 
+        // Serialize migration, WAL mode switch, and schema bootstrap across concurrent openers
+        // so SQLite never hits a SHARED->EXCLUSIVE lock-upgrade SQLITE_BUSY deadlock.
+        let open_lock = MigrationFileLock::acquire(path)?;
         if is_plaintext_sqlite_file(path) {
-            migrate_plaintext_db_to_sqlcipher(path, &key)?;
+            migrate_plaintext_db_locked(path, &key, &open_lock)?;
         }
 
         let is_new_file = !path.exists();
