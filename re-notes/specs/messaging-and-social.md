@@ -158,4 +158,4 @@ Implemented in `crates/alolite-core/src/protocol/messaging/` and tested in `crat
 ### Mute / Unmute Notifications (`11288`, `/api/social/profile/setmute`)
 
 - **Mute:** `action = 1`, `duration = <seconds>` (`3600`, `14400`, or `-1` for indefinite), `muteType = 1` (1:1) or `2` (group), `toid = <clean_id>`.
-- **Unmute:** `action = 3`, `duration = -1` (sending `action = 2` or `duration = 0` fails with invalid parameter).
+- **Unmute:** `action = 3`, `duration = 0` (sending `action = 2` or `duration = -1` with `action = 3` fails with `error_code: 114`).
