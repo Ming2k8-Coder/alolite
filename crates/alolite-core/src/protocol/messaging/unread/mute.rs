@@ -190,7 +190,7 @@ pub(crate) fn build_set_mute_body(
     let clean = crate::protocol::wire::strip_group_prefix(thread_id).trim();
     serde_json::json!({
         "toid": clean,
-        "duration": if mute { duration_sec } else { -1 },
+        "duration": if mute { duration_sec } else { 0 },
         "action": if mute { 1 } else { 3 },
         "startTime": start_time,
         "muteType": if is_group { 2 } else { 1 },
@@ -505,17 +505,17 @@ mod tests {
     }
 
     #[test]
-    fn set_mute_body_uses_action_3_and_forever_duration_when_unmuting() {
+    fn set_mute_body_uses_action_3_and_zero_duration_when_unmuting() {
         let dm = build_set_mute_body("10001", false, 0, false, 1700000000, "test-imei");
         assert_eq!(dm["toid"], "10001");
         assert_eq!(dm["action"], 3);
-        assert_eq!(dm["duration"], -1);
+        assert_eq!(dm["duration"], 0);
         assert_eq!(dm["muteType"], 1);
 
         let grp = build_set_mute_body("g20002", true, 0, false, 1700000000, "test-imei");
         assert_eq!(grp["toid"], "20002");
         assert_eq!(grp["action"], 3);
-        assert_eq!(grp["duration"], -1);
+        assert_eq!(grp["duration"], 0);
         assert_eq!(grp["muteType"], 2);
     }
 
