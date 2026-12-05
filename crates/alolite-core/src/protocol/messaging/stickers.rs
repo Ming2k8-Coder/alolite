@@ -1551,6 +1551,6 @@ mod tests {
             .stickers_cache_dir()
             .join("detail_77701.json")
             .exists());
-        let _ = handle.join();
+        assert_eq!(handle.join().unwrap().len(), 1);
     }
 }
