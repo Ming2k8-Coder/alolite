@@ -397,6 +397,7 @@ pub(in crate::core::engine) struct SyncControlEffects {
     pub sync_hidden_snapshot: bool,
     pub sync_pinned_snapshot: bool,
     pub sync_aliases_from_server: bool,
+    pub sync_labels_from_server: bool,
     pub aliases: Option<HashMap<String, String>>,
     pub pinned: Option<Vec<PinnedThreadRef>>,
     pub pinned_events: Vec<PinnedControlEvent>,

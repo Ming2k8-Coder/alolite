@@ -42,15 +42,32 @@ struct ConversationLabelWireData {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct ConversationLabelsWireData {
-    #[serde(alias = "lastUpdateTime", alias = "ver")]
     version: Option<Value>,
-    #[serde(rename = "labelData", alias = "labels")]
+    #[serde(rename = "lastUpdateTime")]
+    last_update_time: Option<Value>,
+    ver: Option<Value>,
+    #[serde(rename = "labelData")]
     label_data: Option<Value>,
+    labels: Option<Value>,
 }
 
 impl ConversationLabelsWireData {
     fn from_value(v: &Value) -> Self {
         serde_json::from_value(v.clone()).unwrap_or_default()
+    }
+
+    fn resolved_version(&self) -> i64 {
+        val_i64(
+            self.version
+                .as_ref()
+                .or(self.ver.as_ref())
+                .or(self.last_update_time.as_ref()),
+        )
+        .unwrap_or(0)
+    }
+
+    fn resolved_label_data(&self) -> Option<&Value> {
+        self.label_data.as_ref().or(self.labels.as_ref())
     }
 }
 
@@ -153,8 +170,7 @@ fn extract_labels_array(val: &Value) -> Vec<ConversationLabel> {
         }
         Value::Object(_) => {
             let wire = ConversationLabelsWireData::from_value(val);
-            wire.label_data
-                .as_ref()
+            wire.resolved_label_data()
                 .map(extract_labels_array)
                 .unwrap_or_default()
         }
@@ -165,10 +181,9 @@ fn extract_labels_array(val: &Value) -> Vec<ConversationLabel> {
 pub fn parse_labels_snapshot(dec: &Value) -> ConversationLabelsSnapshot {
     let payload = unwrap_data(dec);
     let wire = ConversationLabelsWireData::from_value(payload);
-    let version = val_i64(wire.version.as_ref()).unwrap_or(0);
+    let version = wire.resolved_version();
     let labels = wire
-        .label_data
-        .as_ref()
+        .resolved_label_data()
         .map(extract_labels_array)
         .unwrap_or_else(|| extract_labels_array(payload));
 
@@ -261,7 +276,7 @@ pub fn is_version_conflict_error(err: &anyhow::Error) -> bool {
             return false;
         }
         let msg = se.message.to_lowercase();
-        return matches!(se.code, 132 | 212 | 409)
+        return matches!(se.code, 230 | 409)
             || msg.contains("version")
             || msg.contains("conflict")
             || msg.contains("outdated")
@@ -270,16 +285,61 @@ pub fn is_version_conflict_error(err: &anyhow::Error) -> bool {
     false
 }
 
+fn check_label_envelope_error(resp: &Value) -> Result<()> {
+    let outer = ErrorEnvelopeWireData::parse(resp);
+    if let Some(code) = outer.code_opt() {
+        if code != 0 {
+            return Err(SessionError::new(code, error_text(outer.message())).into());
+        }
+    }
+    if let Some(inner_val) = resp.get("data") {
+        let inner = ErrorEnvelopeWireData::parse(inner_val);
+        if let Some(code) = inner.code_opt() {
+            if code != 0 {
+                return Err(SessionError::new(code, error_text(inner.message())).into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn value_has_label_sync_signal(v: &Value) -> bool {
+    let parsed;
+    let obj = match v {
+        Value::String(s) => {
+            parsed = serde_json::from_str::<Value>(s.trim()).unwrap_or(Value::Null);
+            &parsed
+        }
+        other => other,
+    };
+    let act_type_match = obj
+        .get("act_type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| {
+            let lower = t.to_ascii_lowercase();
+            lower.contains("label")
+        });
+    let act_match = obj.get("act").and_then(Value::as_str).is_some_and(|a| {
+        let lower = a.to_ascii_lowercase();
+        lower.contains("label")
+    });
+    act_type_match || act_match || obj.get("labelData").is_some() || obj.get("conv_label").is_some()
+}
+
+pub fn extract_label_sync_signal(data_node: &Value) -> bool {
+    data_node.get("label").is_some()
+        || data_node.get("conv_label").is_some()
+        || data_node.get("labelData").is_some()
+        || crate::protocol::wire::iter_control_items(data_node)
+            .into_iter()
+            .any(value_has_label_sync_signal)
+}
+
 pub async fn fetch_conversation_labels(s: &Session) -> Result<ConversationLabelsSnapshot> {
     require_login(s)?;
     let body = obj(&[("imei", json!(s.imei))]);
     let resp = s.api_get(registry::conv::LABEL_GET, Some(&body)).await?;
-    let env = ErrorEnvelopeWireData::parse(&resp);
-    if let Some(code) = env.code_opt() {
-        if code != 0 {
-            return Err(SessionError::new(code, error_text(env.message())).into());
-        }
-    }
+    check_label_envelope_error(&resp)?;
     Ok(parse_labels_snapshot(&resp))
 }
 
@@ -298,12 +358,7 @@ pub async fn update_conversation_labels(
     let resp = s
         .api_post(registry::conv::LABEL_UPDATE, Some(&body))
         .await?;
-    let env = ErrorEnvelopeWireData::parse(&resp);
-    if let Some(code) = env.code_opt() {
-        if code != 0 {
-            return Err(SessionError::new(code, error_text(env.message())).into());
-        }
-    }
+    check_label_envelope_error(&resp)?;
 
     let parsed = parse_labels_snapshot(&resp);
     if parsed.labels.is_empty() && !labels.is_empty() {
@@ -616,5 +671,133 @@ mod tests {
         let paths = h.join().unwrap();
         assert_eq!(paths.len(), 1);
         assert!(paths[0].starts_with("/api/convlabel/update"));
+    }
+
+    #[test]
+    fn parses_live_double_envelope_with_both_version_and_last_update_time() {
+        let live_get = json!({
+            "error_code": 0,
+            "error_message": "Successful.",
+            "data": {
+                "error_code": 0,
+                "error_message": "Successful.",
+                "data": {
+                    "labelData": r##"[{"id":1,"text":"test","textKey":"","conversations":["7849722722307246318"],"color":"#2563eb","offset":0,"emoji":"","createTime":0}]"##,
+                    "lastUpdateTime": 1_796_483_549_038_i64,
+                    "version": 18
+                }
+            }
+        });
+        check_label_envelope_error(&live_get).unwrap();
+        let snap = parse_labels_snapshot(&live_get);
+        assert_eq!(snap.version, 18);
+        assert_eq!(snap.labels.len(), 1);
+        assert_eq!(snap.labels[0].id, 1);
+        assert_eq!(snap.labels[0].text, "test");
+        assert_eq!(snap.labels[0].conversations, vec!["7849722722307246318"]);
+    }
+
+    #[tokio::test]
+    async fn retries_on_nested_inner_error_code_230_outdated_input() {
+        let key = b"1234567890123456".to_vec();
+        let inner_230 = json!({
+            "error_code": 230,
+            "error_message": "Outdated input",
+            "data": null
+        })
+        .to_string();
+        let conflict_resp = json!({
+            "error_code": 0,
+            "error_message": "Successful.",
+            "data": crate::crypto::encode_aes(&key, &inner_230).unwrap()
+        })
+        .to_string();
+        let fresh_get_inner = json!({
+            "error_code": 0,
+            "error_message": "Successful.",
+            "data": {
+                "labelData": r##"[{"id":1,"text":"test","textKey":"","conversations":["7849722722307246318"],"color":"#2563eb","offset":0,"emoji":"","createTime":0}]"##,
+                "lastUpdateTime": 1_796_483_549_038_i64,
+                "version": 18
+            }
+        })
+        .to_string();
+        let fresh_get_resp = json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, &fresh_get_inner).unwrap()
+        })
+        .to_string();
+        let update_ok_inner = json!({
+            "error_code": 0,
+            "data": {
+                "version": 19,
+                "lastUpdateTime": 1_796_483_550_000_i64,
+                "labelData": r##"[{"id":1,"text":"test","conversations":["7849722722307246318","u_99"],"color":"#2563eb","emoji":""}]"##
+            }
+        })
+        .to_string();
+        let update_ok_resp = json!({
+            "error_code": 0,
+            "data": crate::crypto::encode_aes(&key, &update_ok_inner).unwrap()
+        })
+        .to_string();
+
+        let (host, h) = spawn_mock_http(vec![
+            (200, conflict_resp),
+            (200, fresh_get_resp),
+            (200, update_ok_resp),
+        ]);
+        let s = mock_session(host, key);
+        let stale = ConversationLabelsSnapshot {
+            version: 17,
+            labels: vec![ConversationLabel {
+                id: 1,
+                text: "old".into(),
+                emoji: String::new(),
+                color: "#2563eb".into(),
+                conversations: vec![],
+            }],
+        };
+
+        let updated = update_conversation_labels_with_retry(&s, Some(stale), |labels| {
+            apply_thread_label_assignment(labels, "u_99", false, Some(1));
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(updated.version, 19);
+        assert_eq!(updated.labels[0].text, "test");
+        assert_eq!(
+            updated.labels[0].conversations,
+            vec!["7849722722307246318", "u_99"]
+        );
+        let paths = h.join().unwrap();
+        assert_eq!(paths.len(), 3);
+        assert!(paths[0].starts_with("/api/convlabel/update"));
+        assert!(paths[1].starts_with("/api/convlabel/get"));
+        assert!(paths[2].starts_with("/api/convlabel/update"));
+    }
+
+    #[test]
+    fn detects_label_sync_signal_in_control_frames() {
+        let frame = json!({
+            "controls": [{
+                "content": {
+                    "act_type": "conv_label",
+                    "act": "update",
+                    "data": "{}"
+                }
+            }]
+        });
+        assert!(extract_label_sync_signal(&frame));
+        let unrelated = json!({
+            "controls": [{
+                "content": {
+                    "act_type": "pinned_convers",
+                    "act": "update"
+                }
+            }]
+        });
+        assert!(!extract_label_sync_signal(&unrelated));
     }
 }
