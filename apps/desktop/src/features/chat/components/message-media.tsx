@@ -15,11 +15,18 @@ import {
   RotateCw,
   Video,
 } from "lucide-react";
-import { downloadFile, openExternalUrl, openSafeExternalUrl } from "@/shared/commands";
+import {
+  downloadFile,
+  fetchStickerDetail,
+  openExternalUrl,
+  openSafeExternalUrl,
+} from "@/shared/commands";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
+import { usePickerCatalogStore } from "@/stores";
 import { cn } from "cn";
+import { AnimatedSticker } from "./animated-sticker";
 import { MessageText } from "./message-text";
 import { jxlToJpgUrl } from "@/shared/utils/text";
 import {
@@ -28,20 +35,29 @@ import {
   resolvePhotoMediaUrls,
   resolveVideoFileName,
   shouldHideMediaCaption,
-  stickerThumbnailUrl,
 } from "@/shared/domain/messages";
 
 export function StickerMessageMedia({ msg }: { msg: ChatMessage }) {
   const sid = msg.sticker_id ?? 0;
   const cid = msg.sticker_cate_id ?? 0;
+  const detail = usePickerCatalogStore((s) => (sid > 0 ? s.stickerDetails[sid] : undefined));
+
+  useEffect(() => {
+    if (!sid || detail) return;
+    if (cid === 0 && sid >= 1 && sid <= 30) return;
+    if (!usePickerCatalogStore.getState().beginStickerDetailFetch(sid)) return;
+    void fetchStickerDetail(sid);
+  }, [sid, cid, detail]);
+
   if (!sid) return null;
   return (
-    <img
-      src={stickerThumbnailUrl({ sticker_id: sid, cate_id: cid })}
+    <AnimatedSticker
+      stickerId={sid}
+      cateId={cid}
+      item={detail}
       alt={msg.text}
-      loading="lazy"
-      decoding="async"
-      className="h-32 w-32 object-contain transition-transform select-none"
+      size={128}
+      className="transition-transform select-none"
     />
   );
 }

@@ -196,6 +196,12 @@ pub enum CoreEventDto {
         name: String,
         items: Vec<StickerItem>,
     },
+    StickerDetailLoaded {
+        item: StickerItem,
+    },
+    StickerDetailFailed {
+        sticker_id: u64,
+    },
     StickerSearchResults {
         keyword: String,
         items: Vec<StickerItem>,
@@ -494,6 +500,10 @@ impl From<CoreEvent> for CoreEventDto {
                 name,
                 items,
             },
+            CoreEvent::StickerDetailLoaded { item } => Self::StickerDetailLoaded { item },
+            CoreEvent::StickerDetailFailed { sticker_id } => {
+                Self::StickerDetailFailed { sticker_id }
+            }
             CoreEvent::StickerSearchResults { keyword, items } => {
                 Self::StickerSearchResults { keyword, items }
             }
@@ -1183,6 +1193,9 @@ pub enum CoreCommand {
     FetchStickerPack {
         cate_id: u64,
         name: String,
+    },
+    FetchStickerDetail {
+        sticker_id: u64,
     },
     SearchStickers {
         keyword: String,

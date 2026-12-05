@@ -352,6 +352,14 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       catalog.setStickerPackItems(event.payload.cate_id, event.payload.items);
       return;
 
+    case "StickerDetailLoaded":
+      catalog.setStickerDetail(event.payload.item);
+      return;
+
+    case "StickerDetailFailed":
+      catalog.failStickerDetailFetch(event.payload.sticker_id);
+      return;
+
     case "StickerSearchResults":
       catalog.setStickerSearchResults(event.payload.items);
       return;
@@ -394,6 +402,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "ComposerStickerSuggestions":
+      catalog.upsertStickerDetails(event.payload.items);
       media.setComposerStickerSuggestions(event.payload.items);
       return;
 

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
+import { hasStickerSpriteMetadata } from "@/shared/domain/sticker-sprite";
 import type {
   GifCategory,
   GifItem,
@@ -11,11 +12,46 @@ import type {
 export const MAX_RECENT_STICKERS = 24;
 export const MAX_RECENT_EMOJIS = 24;
 export const MAX_RECENT_GIFS = 24;
+export const MAX_STICKER_DETAILS = 500;
 
 const RECENT_STICKERS_STORAGE_KEY = "alolite.recentStickers";
 const RECENT_EMOJIS_STORAGE_KEY = "alolite.recentEmojis";
 const RECENT_GIFS_STORAGE_KEY = "alolite.recentGifs";
 const LOCAL_PACKS_STORAGE_KEY = "alolite.localStickerPacks";
+
+function putStickerDetailBounded(
+  details: Record<number, StickerItem | undefined>,
+  order: number[],
+  item: StickerItem,
+): void {
+  if (item.sticker_id <= 0) return;
+  const existingIdx = order.indexOf(item.sticker_id);
+  if (existingIdx !== -1) {
+    order.splice(existingIdx, 1);
+  }
+  order.push(item.sticker_id);
+  details[item.sticker_id] = item;
+  while (order.length > MAX_STICKER_DETAILS) {
+    const oldest = order.shift();
+    if (oldest !== undefined) {
+      delete details[oldest];
+    }
+  }
+}
+
+function indexStickerDetails(
+  details: Record<number, StickerItem | undefined>,
+  order: number[],
+  inFlight: Record<number, true | undefined>,
+  items: StickerItem[],
+): void {
+  for (const item of items) {
+    if (item.sticker_id > 0 && hasStickerSpriteMetadata(item)) {
+      putStickerDetailBounded(details, order, item);
+      delete inFlight[item.sticker_id];
+    }
+  }
+}
 
 function mergeUniqueGifs(existing: GifItem[], incoming: GifItem[]): GifItem[] {
   const seen = new Set(existing.map((g) => g.id));
@@ -59,6 +95,9 @@ export interface PickerCatalogState {
   localStickerPacks: StickerPackInfo[];
   stickerStoreLoading: boolean;
   stickerPackItems: Record<number, StickerItem[] | undefined>;
+  stickerDetails: Record<number, StickerItem | undefined>;
+  stickerDetailOrder: number[];
+  stickerDetailInFlight: Record<number, true | undefined>;
   stickerSearchResults: StickerItem[];
   stickerSearchLoading: boolean;
   recentGifs: GifItem[];
@@ -96,6 +135,10 @@ export interface PickerCatalogState {
   moveLocalStickerPack: (packId: number, direction: "up" | "down") => void;
   setStickerStoreLoading: (loading: boolean) => void;
   setStickerPackItems: (cateId: number, items: StickerItem[]) => void;
+  setStickerDetail: (item: StickerItem) => void;
+  upsertStickerDetails: (items: StickerItem[]) => void;
+  beginStickerDetailFetch: (stickerId: number) => boolean;
+  failStickerDetailFetch: (stickerId: number) => void;
   setStickerSearchResults: (items: StickerItem[]) => void;
   setStickerSearchLoading: (loading: boolean) => void;
   recordRecentGif: (gif: GifItem) => void;
@@ -139,6 +182,9 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     localStickerPacks: readStoredJson<StickerPackInfo[]>(LOCAL_PACKS_STORAGE_KEY, []),
     stickerStoreLoading: false,
     stickerPackItems: {},
+    stickerDetails: {},
+    stickerDetailOrder: [],
+    stickerDetailInFlight: {},
     stickerSearchResults: [],
     stickerSearchLoading: false,
     recentGifs: readStoredJson<GifItem[]>(RECENT_GIFS_STORAGE_KEY, []),
@@ -177,11 +223,23 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     setPopularStickers: (items) =>
       set((state) => {
         state.popularStickers = items;
+        indexStickerDetails(
+          state.stickerDetails,
+          state.stickerDetailOrder,
+          state.stickerDetailInFlight,
+          items,
+        );
       }),
 
     setOnionStickers: (items) =>
       set((state) => {
         state.onionStickers = items;
+        indexStickerDetails(
+          state.stickerDetails,
+          state.stickerDetailOrder,
+          state.stickerDetailInFlight,
+          items,
+        );
       }),
 
     recordRecentSticker: (item) =>
@@ -250,12 +308,59 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
     setStickerPackItems: (cateId, items) =>
       set((state) => {
         state.stickerPackItems[cateId] = items;
+        indexStickerDetails(
+          state.stickerDetails,
+          state.stickerDetailOrder,
+          state.stickerDetailInFlight,
+          items,
+        );
+      }),
+
+    setStickerDetail: (item) =>
+      set((state) => {
+        if (item.sticker_id > 0) {
+          putStickerDetailBounded(state.stickerDetails, state.stickerDetailOrder, item);
+          delete state.stickerDetailInFlight[item.sticker_id];
+        }
+      }),
+
+    upsertStickerDetails: (items) =>
+      set((state) => {
+        indexStickerDetails(
+          state.stickerDetails,
+          state.stickerDetailOrder,
+          state.stickerDetailInFlight,
+          items,
+        );
+      }),
+
+    beginStickerDetailFetch: (stickerId) => {
+      if (stickerId <= 0) return false;
+      const current = get();
+      if (current.stickerDetails[stickerId] || current.stickerDetailInFlight[stickerId]) {
+        return false;
+      }
+      set((state) => {
+        state.stickerDetailInFlight[stickerId] = true;
+      });
+      return true;
+    },
+
+    failStickerDetailFetch: (stickerId) =>
+      set((state) => {
+        delete state.stickerDetailInFlight[stickerId];
       }),
 
     setStickerSearchResults: (items) =>
       set((state) => {
         state.stickerSearchResults = items;
         state.stickerSearchLoading = false;
+        indexStickerDetails(
+          state.stickerDetails,
+          state.stickerDetailOrder,
+          state.stickerDetailInFlight,
+          items,
+        );
       }),
 
     setStickerSearchLoading: (loading) =>
@@ -366,6 +471,9 @@ export const usePickerCatalogStore = create<PickerCatalogState>()(
         writeStoredJson(LOCAL_PACKS_STORAGE_KEY, []);
         state.stickerStoreLoading = false;
         state.stickerPackItems = {};
+        state.stickerDetails = {};
+        state.stickerDetailOrder = [];
+        state.stickerDetailInFlight = {};
         state.stickerSearchResults = [];
         state.stickerSearchLoading = false;
         state.recentGifs = [];

@@ -1,8 +1,13 @@
+import { useEffect } from "react";
 import { Clock, Flame, Package } from "lucide-react";
 import { cn } from "cn";
+import { fetchStickerDetail } from "@/shared/commands";
 import { stickerThumbnailUrl } from "@/shared/domain/messages";
+import { hasStickerSpriteMetadata } from "@/shared/domain/sticker-sprite";
 import type { StickerItem } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
+import { usePickerCatalogStore } from "@/stores";
+import { AnimatedSticker } from "../animated-sticker";
 
 export type PickerMode = "sticker" | "emoji" | "gif";
 export type SubView = "store" | "manage" | null;
@@ -19,6 +24,19 @@ export function StickerThumb({
   onPick: () => void;
   size?: "sm" | "md";
 }) {
+  const cachedDetail = usePickerCatalogStore((s) => s.stickerDetails[item.sticker_id]);
+  const resolvedItem = hasStickerSpriteMetadata(item) ? item : (cachedDetail ?? item);
+  const needsDetail =
+    item.sticker_id > 0 &&
+    !hasStickerSpriteMetadata(resolvedItem) &&
+    !(item.cate_id === 0 && item.sticker_id >= 1 && item.sticker_id <= 30);
+
+  useEffect(() => {
+    if (!needsDetail) return;
+    if (!usePickerCatalogStore.getState().beginStickerDetailFetch(item.sticker_id)) return;
+    void fetchStickerDetail(item.sticker_id);
+  }, [needsDetail, item.sticker_id]);
+
   return (
     <Button
       type="button"
@@ -29,18 +47,13 @@ export function StickerThumb({
         "group flex aspect-square h-auto w-full cursor-pointer items-center justify-center rounded-lg p-1 transition-colors duration-150 hover:bg-accent/80",
       )}
     >
-      <img
-        src={stickerThumbnailUrl({
-          sticker_id: item.sticker_id,
-          cate_id: item.cate_id,
-        })}
+      <AnimatedSticker
+        stickerId={item.sticker_id}
+        cateId={item.cate_id}
+        item={resolvedItem}
         alt={item.label}
-        loading="lazy"
-        decoding="async"
-        className={cn(
-          "object-contain transition-transform duration-150 group-hover:scale-105",
-          size === "sm" ? "h-12 w-12" : "h-15 w-15",
-        )}
+        size={size === "sm" ? 48 : 60}
+        className="transition-transform duration-150 group-hover:scale-105"
       />
     </Button>
   );
