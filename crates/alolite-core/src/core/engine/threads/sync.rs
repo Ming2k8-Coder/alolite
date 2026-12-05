@@ -66,7 +66,7 @@ impl CoreEngine {
         {
             return;
         }
-        match s.session_status().await {
+        let recovered_from_offline = match s.session_status().await {
             SessionStatus::Valid => {
                 if !self.store.matches_account_epoch(&start_uin, start_epoch) {
                     return;
@@ -81,8 +81,14 @@ impl CoreEngine {
                     }
                 }
                 self.set_session_verified(true);
+                let was_offline = self.is_offline.swap(false, Ordering::AcqRel);
+                if was_offline {
+                    self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
+                }
+                was_offline
             }
             SessionStatus::Expired => {
+                self.is_offline.store(false, Ordering::Release);
                 let _ = self
                     .handle_expired_session_for_epoch(
                         &start_uin,
@@ -98,13 +104,15 @@ impl CoreEngine {
                         "core::refresh_threads",
                         "không kết nối được máy chủ Zalo",
                     );
-                    self.emit(CoreEvent::SessionUnreachable(
-                        "Không kết nối được máy chủ Zalo".into(),
-                    ));
+                    if !self.is_offline.swap(true, Ordering::AcqRel) {
+                        self.emit(CoreEvent::SessionUnreachable(
+                            "Đang ở chế độ ngoại tuyến — sẽ tự đồng bộ khi có mạng".into(),
+                        ));
+                    }
                 }
                 return;
             }
-        }
+        };
         if let Some((uid, name)) = s.sync_profile_me().await {
             let synced_avatar = s
                 .login
@@ -169,6 +177,15 @@ impl CoreEngine {
             },
         )
         .await;
+        let mut reconcile_state = super::outbox::ReconcileServerState::default();
+        if let Some(mute_snap) = outcome.mute_snapshot {
+            reconcile_state.ingest_mute_snapshot(mute_snap);
+        }
+        if let Some(ref pinned_refs) = outcome.pinned {
+            reconcile_state.pinned = Some(pinned_refs.clone());
+        }
+        reconcile_state.ingest_pinned_controls(&outcome.pinned_events);
+
         if outcome.stale_epoch
             || !self
                 .apply_sync_control_effects(
@@ -191,14 +208,19 @@ impl CoreEngine {
         {
             return;
         }
-        let total_msgs: usize = outcome.threads.iter().map(|t| t.messages.len()).sum();
-        let n_threads = outcome.threads.len();
-        self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
+        let mut threads_out = outcome.threads;
+        let reconcile_report = self
+            .reconcile_outbox(&s, &start_uin, start_epoch, Some(reconcile_state))
+            .await;
+        reconcile_report.apply_to_threads(&mut threads_out);
+        let total_msgs: usize = threads_out.iter().map(|t| t.messages.len()).sum();
+        let n_threads = threads_out.len();
+        self.emit(CoreEvent::ThreadsUpdated(threads_out));
         self.emit(CoreEvent::RefreshFinished {
             threads: n_threads,
             messages: total_msgs,
             errors: outcome.errors,
-            manual,
+            manual: manual || recovered_from_offline,
         });
     }
 
@@ -211,6 +233,7 @@ impl CoreEngine {
         if s.has_live_credentials() && self.is_session_verified() {
             let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
             if self.store.matches_account_epoch(&uin, start_epoch) {
+                let had_poll_failures = self.poll_failures.load(Ordering::Relaxed) > 0;
                 let transport = SessionSyncTransport(&s);
                 let now_secs = unix_now().max(0) as u64;
                 let outcome = MessageSyncPipeline::poll_tick(
@@ -245,7 +268,12 @@ impl CoreEngine {
                             first_failure,
                         } => {
                             if first_failure {
-                                self.emit(CoreEvent::SessionUnreachable(message));
+                                crate::logger::log_error("core::poll_once", &message);
+                            }
+                            if !self.is_offline.swap(true, Ordering::AcqRel) {
+                                self.emit(CoreEvent::SessionUnreachable(
+                                    "Đang ở chế độ ngoại tuyến — sẽ tự đồng bộ khi có mạng".into(),
+                                ));
                             }
                         }
                         PollTickOutcome::Updated {
@@ -253,9 +281,11 @@ impl CoreEngine {
                             mute_events,
                             hidden_chat_events,
                             pinned_events,
+                            poll_updates,
                             sync_controls,
                             has_reset,
                             has_alias_sync,
+                            has_label_sync,
                         } => {
                             if !self
                                 .apply_sync_control_effects(
@@ -266,6 +296,7 @@ impl CoreEngine {
                                         sync_hidden_snapshot: has_reset,
                                         sync_pinned_snapshot: has_reset,
                                         sync_aliases_from_server: has_alias_sync,
+                                        sync_labels_from_server: has_label_sync || has_reset,
                                         pinned_events,
                                         hidden_chat_events,
                                         mute_events,
@@ -276,6 +307,32 @@ impl CoreEngine {
                                 .await
                             {
                                 return;
+                            }
+                            let recovered_from_offline =
+                                had_poll_failures || self.is_offline.swap(false, Ordering::AcqRel);
+                            if recovered_from_offline
+                                || has_reset
+                                || self.outbox_dirty.load(Ordering::Acquire)
+                            {
+                                let reconcile_report =
+                                    self.reconcile_outbox(&s, &uin, start_epoch, None).await;
+                                reconcile_report.apply_to_threads(&mut threads);
+                            }
+                            if recovered_from_offline {
+                                self.ws_reconnect_gen.fetch_add(1, Ordering::AcqRel);
+                                let engine = Arc::clone(self);
+                                let mut account_rx = self.lifecycle.account_rx();
+                                self.lifecycle.spawn_account(async move {
+                                    tokio::select! {
+                                        _ = crate::core::engine::lifecycle::wait_cancelled(&mut account_rx) => {}
+                                        _ = engine.refresh_threads(true) => {}
+                                    }
+                                });
+                            }
+                            if !poll_updates.is_empty()
+                                && self.store.matches_account_epoch(&uin, start_epoch)
+                            {
+                                self.emit_poll_realtime_updates(poll_updates);
                             }
                             if !threads.is_empty() {
                                 let send2me_id = s

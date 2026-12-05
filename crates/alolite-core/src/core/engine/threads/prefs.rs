@@ -397,12 +397,14 @@ pub(in crate::core::engine) struct SyncControlEffects {
     pub sync_hidden_snapshot: bool,
     pub sync_pinned_snapshot: bool,
     pub sync_aliases_from_server: bool,
+    pub sync_labels_from_server: bool,
     pub aliases: Option<HashMap<String, String>>,
     pub pinned: Option<Vec<PinnedThreadRef>>,
     pub pinned_events: Vec<PinnedControlEvent>,
     pub hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub mutes: Option<HashMap<String, i64>>,
     pub mute_events: Vec<MuteControlEvent>,
+    pub mute_control_timestamps_ms: HashMap<String, i64>,
     pub sync_controls: Vec<MobileSyncControlEvent>,
 }
 

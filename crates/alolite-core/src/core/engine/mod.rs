@@ -16,9 +16,10 @@ use super::events::{CoreEvent, CoreEventSink, NoopEventSink};
 use crate::common::data_dir::AppPaths;
 use crate::common::keyring_store::MasterKeyStore;
 use crate::core::settings::AppSettings;
+use crate::protocol::business::ServerAutoReplySnapshot;
 use crate::protocol::messaging::links::{UrlSafetyCache, SCAN_URL_CACHE_CAPACITY};
 use crate::protocol::messaging::polling::PollState;
-use crate::protocol::messaging::Thread;
+use crate::protocol::messaging::{ConversationLabelsSnapshot, Thread};
 use crate::protocol::session::Session;
 use crate::protocol::sync::SyncState;
 use crate::services::call_media::engine::CallAudioMode;
@@ -27,12 +28,14 @@ use store_handle::StoreHandle;
 
 mod auth;
 mod background;
+mod business;
 pub mod call;
 mod dispatch;
 mod lifecycle;
 mod maintenance;
 mod media;
 mod messaging;
+mod polls;
 mod social;
 mod store_handle;
 mod sync_pipeline;
@@ -253,6 +256,10 @@ pub struct CoreEngine {
     pub(super) store: StoreHandle,
     pub(super) sink: Arc<dyn CoreEventSink>,
     pub(super) is_polling: Arc<AtomicBool>,
+    pub(super) outbox_reconciling: Arc<AtomicBool>,
+    pub(super) outbox_dirty: Arc<AtomicBool>,
+    pub(super) is_offline: Arc<AtomicBool>,
+    pub(super) ws_reconnect_gen: Arc<AtomicU64>,
     pub(super) poll_failures: Arc<AtomicU32>,
     pub(super) poll_paused_until: Arc<AtomicU64>,
     // Background polling and WS stay idle until the server accepts credentials so a dead zpw_sek never loops.
@@ -273,6 +280,12 @@ pub struct CoreEngine {
     // Short-critical-section LRU cache for scanURL verdicts (max 100 entries); never held across `.await`.
     pub(super) url_safety_cache: StdMutex<UrlSafetyCache>,
     pub(super) alias_sync_lock: Mutex<()>,
+    pub(super) conversation_labels: StdMutex<ConversationLabelsSnapshot>,
+    pub(super) label_sync_lock: Mutex<()>,
+    // Short-critical-section cache of synced zBusiness server auto-reply rules; never held across `.await`.
+    pub(super) server_autoreply_rules: StdMutex<ServerAutoReplySnapshot>,
+    // Serializes server auto-reply CRUD mutations to prevent out-of-order snapshot updates.
+    pub(super) server_autoreply_lock: Mutex<()>,
     pub(super) settings: SettingsOwner,
     pub(super) media_pipeline: Arc<crate::services::media_pipeline::MediaDownloadPipeline>,
     rendered_media: Arc<media::RenderedMediaCoordinator>,
@@ -394,6 +407,10 @@ impl CoreEngineBuilder {
             store,
             sink: self.sink,
             is_polling: Arc::new(AtomicBool::new(false)),
+            outbox_reconciling: Arc::new(AtomicBool::new(false)),
+            outbox_dirty: Arc::new(AtomicBool::new(true)),
+            is_offline: Arc::new(AtomicBool::new(false)),
+            ws_reconnect_gen: Arc::new(AtomicU64::new(0)),
             poll_failures: Arc::new(AtomicU32::new(0)),
             poll_paused_until: Arc::new(AtomicU64::new(0)),
             session_verified: Arc::new(AtomicBool::new(false)),
@@ -408,6 +425,10 @@ impl CoreEngineBuilder {
             contact_aliases: StdMutex::new(HashMap::new()),
             url_safety_cache: StdMutex::new(UrlSafetyCache::new(SCAN_URL_CACHE_CAPACITY)),
             alias_sync_lock: Mutex::new(()),
+            conversation_labels: StdMutex::new(ConversationLabelsSnapshot::default()),
+            label_sync_lock: Mutex::new(()),
+            server_autoreply_rules: StdMutex::new(ServerAutoReplySnapshot::default()),
+            server_autoreply_lock: Mutex::new(()),
             settings: SettingsOwner::new(settings, settings_path, self.persist_settings),
             media_pipeline,
             rendered_media: Arc::new(media::RenderedMediaCoordinator::new()),
@@ -626,6 +647,25 @@ impl CoreEngine {
     pub(super) fn clear_contact_aliases(&self) {
         if let Ok(mut g) = self.contact_aliases.lock() {
             g.clear();
+        }
+    }
+
+    pub(super) fn conversation_labels_snapshot(&self) -> ConversationLabelsSnapshot {
+        self.conversation_labels
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub(super) fn replace_conversation_labels(&self, snapshot: ConversationLabelsSnapshot) {
+        if let Ok(mut g) = self.conversation_labels.lock() {
+            *g = snapshot;
+        }
+    }
+
+    pub(super) fn clear_conversation_labels(&self) {
+        if let Ok(mut g) = self.conversation_labels.lock() {
+            *g = ConversationLabelsSnapshot::default();
         }
     }
 

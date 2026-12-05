@@ -254,6 +254,8 @@ export const ipc = {
   fetchOwnedStickerPacks: () => dispatch({ type: "FetchOwnedStickerPacks" }),
   fetchStickerPack: (cateId: number, name: string) =>
     dispatch({ type: "FetchStickerPack", payload: { cate_id: cateId, name } }),
+  fetchStickerDetail: (stickerId: number) =>
+    dispatch({ type: "FetchStickerDetail", payload: { sticker_id: stickerId } }),
   searchStickers: (keyword: string) => dispatch({ type: "SearchStickers", payload: { keyword } }),
   suggestComposerStickers: (keyword: string) =>
     dispatch({ type: "SuggestComposerStickers", payload: { keyword } }),
@@ -361,6 +363,22 @@ export const ipc = {
     dispatchStrict({
       type: "SetContactAlias",
       payload: { friend_id: friendId, alias },
+    }),
+  syncConversationLabels: () => dispatchStrict({ type: "SyncConversationLabels" }),
+  setThreadLabel: (threadId: string, isGroup: boolean, labelId: number | null) =>
+    dispatchStrict({
+      type: "SetThreadLabel",
+      payload: { thread_id: threadId, is_group: isGroup, label_id: labelId },
+    }),
+  saveLabelDefinition: (id: number | null, text: string, emoji: string, color: string) =>
+    dispatchStrict({
+      type: "SaveLabelDefinition",
+      payload: { id, text, emoji, color },
+    }),
+  deleteLabelDefinition: (id: number) =>
+    dispatchStrict({
+      type: "DeleteLabelDefinition",
+      payload: { id },
     }),
   dismissRecommendation: (userId: string) =>
     dispatch({ type: "DismissRecommendation", payload: { user_id: userId } }),

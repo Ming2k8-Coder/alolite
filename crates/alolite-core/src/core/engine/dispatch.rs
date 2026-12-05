@@ -172,6 +172,9 @@ impl CoreEngine {
             CoreCommand::FetchStickerPack { cate_id, name } => {
                 self.fetch_sticker_pack(cate_id, name).await;
             }
+            CoreCommand::FetchStickerDetail { sticker_id } => {
+                self.fetch_sticker_detail(sticker_id).await;
+            }
             CoreCommand::SearchStickers { keyword } => self.search_stickers(keyword).await,
             CoreCommand::SuggestComposerStickers { keyword } => {
                 self.suggest_composer_stickers(keyword).await;
@@ -307,6 +310,39 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::SyncConversationLabels => {
+                self.require_authenticated().await?;
+                self.sync_conversation_labels()
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SetThreadLabel {
+                thread_id,
+                is_group,
+                label_id,
+            } => {
+                self.require_authenticated().await?;
+                self.set_thread_label(thread_id, is_group, label_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SaveLabelDefinition {
+                id,
+                text,
+                emoji,
+                color,
+            } => {
+                self.require_authenticated().await?;
+                self.save_label_definition(id, text, emoji, color)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::DeleteLabelDefinition { id } => {
+                self.require_authenticated().await?;
+                self.delete_label_definition(id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::DismissRecommendation { user_id } => {
                 self.require_authenticated().await?;
                 self.dismiss_recommendation(user_id).await;
@@ -335,6 +371,30 @@ impl CoreEngine {
             }
             CoreCommand::SaveAutoreplyRules { rules } => {
                 self.save_autoreply_rules(rules)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::SyncServerAutoReplyRules => {
+                self.require_authenticated().await?;
+                self.sync_server_auto_reply_rules()
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::CreateServerAutoReplyRule { draft } => {
+                self.require_authenticated().await?;
+                self.create_server_auto_reply_rule(draft)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::UpdateServerAutoReplyRule { id, draft } => {
+                self.require_authenticated().await?;
+                self.update_server_auto_reply_rule(id, draft)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::DeleteServerAutoReplyRule { id } => {
+                self.require_authenticated().await?;
+                self.delete_server_auto_reply_rule(id)
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
@@ -401,6 +461,38 @@ impl CoreEngine {
             } => {
                 self.require_authenticated().await?;
                 self.delete_message(to_id, is_group, msg, target).await;
+            }
+            CoreCommand::CreatePoll { request } => {
+                self.require_authenticated().await?;
+                let _ = self.create_poll(request).await?;
+            }
+            CoreCommand::GetPollDetail { poll_id } => {
+                self.require_authenticated().await?;
+                let _ = self.get_poll_detail(poll_id).await?;
+            }
+            CoreCommand::VotePoll {
+                poll_id,
+                option_ids,
+            } => {
+                self.require_authenticated().await?;
+                self.vote_poll(poll_id, option_ids).await?;
+            }
+            CoreCommand::AddPollOption {
+                poll_id,
+                new_options,
+                voted_option_ids,
+            } => {
+                self.require_authenticated().await?;
+                self.add_poll_option(poll_id, new_options, voted_option_ids)
+                    .await?;
+            }
+            CoreCommand::SharePoll { poll_id } => {
+                self.require_authenticated().await?;
+                self.share_poll(poll_id).await?;
+            }
+            CoreCommand::LockPoll { poll_id } => {
+                self.require_authenticated().await?;
+                self.lock_poll(poll_id).await?;
             }
         }
         Ok(())
@@ -551,5 +643,172 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err_verify.code, CoreErrorCode::InvalidInput);
+    }
+
+    struct RecordingSink(std::sync::Mutex<Vec<crate::core::events::CoreEvent>>);
+    impl crate::core::events::CoreEventSink for RecordingSink {
+        fn emit(&self, event: crate::core::events::CoreEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+        fn is_headless(&self) -> bool {
+            true
+        }
+    }
+
+    fn authenticated_test_engine() -> (Arc<CoreEngine>, Arc<RecordingSink>) {
+        use crate::core::events::CoreEventSink;
+        use crate::protocol::session::LoginInfo;
+
+        let mut session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        session.login = Some(LoginInfo {
+            uin: "100".into(),
+            display_name: "Tester".into(),
+            avatar: String::new(),
+            send2me_id: String::new(),
+            zpw_enk: String::new(),
+            zpw_sek: String::new(),
+        });
+        session.zpw_sek = Some("sek_test".into());
+        session.secret_key = Some(vec![0u8; 32]);
+        let sink = Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
+        let engine = CoreEngine::builder(session)
+            .db_path(":memory:")
+            .sink(Arc::clone(&sink) as Arc<dyn CoreEventSink>)
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        (engine, sink)
+    }
+
+    #[tokio::test]
+    async fn dispatch_command_rejects_unauthenticated_and_invalid_poll_requests() {
+        use crate::core::events::CoreEvent;
+        use crate::protocol::messaging::CreatePollRequest;
+
+        let unauth_session = Session::new(
+            crate::common::data_dir::AppPaths::new(std::env::temp_dir()),
+            false,
+            false,
+        )
+        .unwrap();
+        let unauth_engine = CoreEngine::builder(unauth_session)
+            .db_path(":memory:")
+            .sink(Arc::new(NoopEventSink))
+            .call_audio_mode(crate::core::CallAudioMode::Null)
+            .persist_settings(false)
+            .build();
+        let unauth_err = unauth_engine
+            .dispatch_command(CoreCommand::GetPollDetail { poll_id: 100 })
+            .await
+            .unwrap_err();
+        assert_eq!(unauth_err.code, CoreErrorCode::NotLoggedIn);
+
+        let (engine, sink) = authenticated_test_engine();
+
+        let err_create = engine
+            .dispatch_command(CoreCommand::CreatePoll {
+                request: CreatePollRequest {
+                    group_id: "123".into(),
+                    question: "Only one option?".into(),
+                    options: vec!["One".into()],
+                    ..Default::default()
+                },
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err_create.code, CoreErrorCode::InvalidInput);
+
+        let err_detail = engine
+            .dispatch_command(CoreCommand::GetPollDetail { poll_id: 0 })
+            .await
+            .unwrap_err();
+        assert_eq!(err_detail.code, CoreErrorCode::InvalidInput);
+
+        let err_vote = engine
+            .dispatch_command(CoreCommand::VotePoll {
+                poll_id: -1,
+                option_ids: vec![1],
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err_vote.code, CoreErrorCode::InvalidInput);
+
+        let err_add = engine
+            .dispatch_command(CoreCommand::AddPollOption {
+                poll_id: 10,
+                new_options: vec!["   ".into()],
+                voted_option_ids: vec![],
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err_add.code, CoreErrorCode::InvalidInput);
+
+        let err_share = engine
+            .dispatch_command(CoreCommand::SharePoll { poll_id: 0 })
+            .await
+            .unwrap_err();
+        assert_eq!(err_share.code, CoreErrorCode::InvalidInput);
+
+        let err_lock = engine
+            .dispatch_command(CoreCommand::LockPoll { poll_id: 0 })
+            .await
+            .unwrap_err();
+        assert_eq!(err_lock.code, CoreErrorCode::InvalidInput);
+
+        let failed_events = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|ev| matches!(ev, CoreEvent::PollActionFailed { .. }))
+            .count();
+        assert_eq!(failed_events, 6);
+    }
+
+    #[tokio::test]
+    async fn handle_ws_event_emits_realtime_poll_updates() {
+        use crate::core::events::CoreEvent;
+        use crate::protocol::messaging::PollUpdateAction;
+        use crate::protocol::socket::WsEvent;
+
+        let (engine, sink) = authenticated_test_engine();
+        let s_snap = engine.session_snapshot();
+
+        let ev = WsEvent {
+            cmd: crate::protocol::registry::ws::CTRL_PUSH_CTRL,
+            sub_cmd: 0,
+            version: 1,
+            payload: serde_json::json!({
+                "data": {
+                    "controls": [
+                        {
+                            "content": {
+                                "act": "poll_vote",
+                                "data": r#"{"poll_id": 9901, "group_id": "555", "question": "Coffee?", "options": [{"option_id": 1, "content": "Latte", "votes": 2, "voted": true}]}"#
+                            }
+                        }
+                    ]
+                }
+            }),
+            ws_cursor_snapshot: None,
+        };
+        engine.handle_ws_event(&s_snap, ev).await;
+
+        let events = sink.0.lock().unwrap();
+        assert!(events.iter().any(|e| matches!(
+            e,
+            CoreEvent::PollRealtimeUpdated { update }
+                if update.poll_id == 9901 && update.action == PollUpdateAction::Voted
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            CoreEvent::PollUpdated { poll }
+                if poll.poll_id == 9901 && poll.total_votes == 2
+        )));
     }
 }

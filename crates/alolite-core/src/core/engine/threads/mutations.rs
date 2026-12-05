@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
+use super::outbox::is_transient_offline_error;
 use super::prefs::{
     compute_hidden_control_diff, compute_hidden_diff, compute_pinned_control_diff,
     compute_pinned_diff, is_group_id, resolve_mute_state, HiddenPinFileAction, HiddenPinPolicy,
     SyncControlEffects, ThreadPresentationPatch,
 };
 use super::thread_id_aliases;
-use crate::clock::unix_now;
+use crate::clock::{normalize_ts_ms, now_ms, unix_now};
 use crate::core::engine::store_handle::StoreError;
 use crate::core::engine::CoreEngine;
 use crate::core::events::CoreEvent;
@@ -20,10 +21,14 @@ use crate::protocol::messaging::threads::{
     HiddenChatSnapshot, PinnedControlEvent, PinnedThreadRef,
 };
 use crate::protocol::messaging::unread::{
-    get_mute_snapshot, set_mute_conversation, set_unread_mark, MuteSnapshot,
+    fetch_manual_unread_marks, get_mute_snapshot, set_mute_conversation, set_unread_mark,
+    ManualUnreadMark, MuteSnapshot,
 };
 use crate::protocol::session::Session;
 use crate::protocol::wire::{strip_group_prefix, ActionAck};
+use crate::storage::{
+    canonical_outbox_entity_id, OutboxMutationPayload, OutboxOp, PendingMutation,
+};
 
 pub(super) trait ThreadMutationTransport: Send + Sync {
     fn update_pinned(
@@ -66,9 +71,18 @@ pub(super) trait ThreadMutationTransport: Send + Sync {
     fn get_hidden_conversations(
         &self,
     ) -> impl std::future::Future<Output = Result<HiddenChatSnapshot>> + Send;
+    fn set_unread_mark(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        unread: bool,
+    ) -> impl std::future::Future<Output = Result<ActionAck>> + Send;
+    fn fetch_manual_unread_marks(
+        &self,
+    ) -> impl std::future::Future<Output = Result<Vec<ManualUnreadMark>>> + Send;
 }
 
-struct SessionThreadMutationTransport<'a>(&'a Session);
+pub(super) struct SessionThreadMutationTransport<'a>(pub(super) &'a Session);
 
 impl ThreadMutationTransport for SessionThreadMutationTransport<'_> {
     async fn update_pinned(&self, thread_id: &str, is_group: bool, pin: bool) -> Result<ActionAck> {
@@ -116,6 +130,19 @@ impl ThreadMutationTransport for SessionThreadMutationTransport<'_> {
 
     async fn get_hidden_conversations(&self) -> Result<HiddenChatSnapshot> {
         get_hidden_conversations(self.0).await
+    }
+
+    async fn set_unread_mark(
+        &self,
+        thread_id: &str,
+        is_group: bool,
+        unread: bool,
+    ) -> Result<ActionAck> {
+        set_unread_mark(self.0, thread_id, is_group, unread).await
+    }
+
+    async fn fetch_manual_unread_marks(&self) -> Result<Vec<ManualUnreadMark>> {
+        fetch_manual_unread_marks(self.0).await
     }
 }
 
@@ -215,16 +242,70 @@ impl CoreEngine {
         pin: bool,
     ) -> Result<()> {
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
-        let ack = transport.update_pinned(thread_id, is_group, pin).await?;
-        ensure_ack_ok(ack, "Ghim hội thoại")?;
-        if !self
-            .store
-            .matches_account_epoch(&expected_uin, expected_epoch)
-        {
-            return Ok(());
+        let canonical_id = self.canonical_thread_id(thread_id, is_group);
+        let entity_id = canonical_outbox_entity_id(&canonical_id, is_group);
+        let client_ts_ms = now_ms() as i64;
+        match transport.update_pinned(thread_id, is_group, pin).await {
+            Ok(ack) => {
+                ensure_ack_ok(ack, "Ghim hội thoại")?;
+                if !self
+                    .store
+                    .matches_account_epoch(&expected_uin, expected_epoch)
+                {
+                    return Ok(());
+                }
+                if let Err(StoreError::Storage(err)) = self
+                    .store
+                    .delete_outbox_mutation_if_older_for(
+                        &expected_uin,
+                        expected_epoch,
+                        entity_id,
+                        OutboxOp::Pin,
+                        client_ts_ms,
+                    )
+                    .await
+                {
+                    crate::logger::log_error("core::outbox", &format!("clear pin outbox: {err}"));
+                }
+            }
+            Err(err) if is_transient_offline_error(&err) => {
+                if !self
+                    .store
+                    .matches_account_epoch(&expected_uin, expected_epoch)
+                {
+                    return Ok(());
+                }
+                let pending = PendingMutation::new(
+                    canonical_id.clone(),
+                    is_group,
+                    OutboxMutationPayload::Pin { pin },
+                    client_ts_ms,
+                );
+                match self
+                    .store
+                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
+                    .await
+                {
+                    Ok(()) => {
+                        self.outbox_dirty
+                            .store(true, std::sync::atomic::Ordering::Release);
+                        if !self
+                            .is_offline
+                            .swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            self.emit(CoreEvent::SessionUnreachable(
+                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                                    .into(),
+                            ));
+                        }
+                    }
+                    Err(StoreError::StaleEpoch) => return Ok(()),
+                    Err(StoreError::Storage(store_err)) => return Err(store_err),
+                }
+            }
+            Err(err) => return Err(err),
         }
 
-        let canonical_id = self.canonical_thread_id(thread_id, is_group);
         let aliases = thread_id_aliases(thread_id, is_group);
         if !self
             .commit_presentation_patches(
@@ -259,15 +340,108 @@ impl CoreEngine {
     }
 
     pub async fn mark_thread_unread(&self, thread_id: &str, is_group: bool, unread: bool) {
-        self.store.mark_thread_unread(thread_id, unread).await;
+        let s = self.session_snapshot();
+        self.mark_thread_unread_with(
+            &SessionThreadMutationTransport(&s),
+            thread_id,
+            is_group,
+            unread,
+        )
+        .await;
+    }
+
+    pub(super) async fn mark_thread_unread_with<T: ThreadMutationTransport>(
+        &self,
+        transport: &T,
+        thread_id: &str,
+        is_group: bool,
+        unread: bool,
+    ) {
+        let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
+        let client_ts_ms = now_ms() as i64;
+        match self
+            .store
+            .mark_thread_unread_for(&expected_uin, expected_epoch, thread_id, unread)
+            .await
+        {
+            Ok(()) => {}
+            Err(StoreError::StaleEpoch) => return,
+            Err(StoreError::Storage(err)) => {
+                crate::logger::log_error("core::store", &format!("mark_thread_unread_for: {err}"));
+            }
+        }
+        if !self
+            .store
+            .matches_account_epoch(&expected_uin, expected_epoch)
+        {
+            return;
+        }
         self.emit(CoreEvent::ThreadReadStateChanged {
             thread_id: thread_id.to_string(),
             last_seen_id: None,
             marked_unread: unread,
         });
-        let s = self.session_snapshot();
-        if let Err(err) = set_unread_mark(&s, thread_id, is_group, unread).await {
-            crate::logger::log_error("threads", &format!("set_unread_mark: {err}"));
+        let entity_id = canonical_outbox_entity_id(thread_id, is_group);
+        match transport.set_unread_mark(thread_id, is_group, unread).await {
+            Ok(ack) if ack.is_ok() => {
+                if let Err(StoreError::Storage(err)) = self
+                    .store
+                    .delete_outbox_mutation_if_older_for(
+                        &expected_uin,
+                        expected_epoch,
+                        entity_id,
+                        OutboxOp::MarkUnread,
+                        client_ts_ms,
+                    )
+                    .await
+                {
+                    crate::logger::log_error(
+                        "core::outbox",
+                        &format!("clear mark_unread outbox: {err}"),
+                    );
+                }
+            }
+            Ok(ack) => {
+                let code = ack.err_code().unwrap_or(-1);
+                crate::logger::log_error("threads", &format!("set_unread_mark rejected ({code})"));
+            }
+            Err(err) if is_transient_offline_error(&err) => {
+                let pending = PendingMutation::new(
+                    thread_id,
+                    is_group,
+                    OutboxMutationPayload::MarkUnread { unread },
+                    client_ts_ms,
+                );
+                match self
+                    .store
+                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
+                    .await
+                {
+                    Ok(()) => {
+                        self.outbox_dirty
+                            .store(true, std::sync::atomic::Ordering::Release);
+                        if !self
+                            .is_offline
+                            .swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            self.emit(CoreEvent::SessionUnreachable(
+                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                                    .into(),
+                            ));
+                        }
+                    }
+                    Err(StoreError::StaleEpoch) => {}
+                    Err(StoreError::Storage(store_err)) => {
+                        crate::logger::log_error(
+                            "core::outbox",
+                            &format!("enqueue mark_unread failed: {store_err}"),
+                        );
+                    }
+                }
+            }
+            Err(err) => {
+                crate::logger::log_error("threads", &format!("set_unread_mark: {err}"));
+            }
         }
     }
 
@@ -306,28 +480,85 @@ impl CoreEngine {
         mute: bool,
     ) -> Result<()> {
         let (_, expected_uin, _, expected_epoch) = self.store.snapshot_location();
-        let ack = transport
+        let canonical_id = self.canonical_thread_id(thread_id, is_group);
+        let entity_id = canonical_outbox_entity_id(&canonical_id, is_group);
+        let client_ts_ms = now_ms() as i64;
+        let queued_offline = match transport
             .set_muted(thread_id, is_group, duration_sec, mute)
-            .await?;
-        ensure_ack_ok(
-            ack,
-            if mute {
-                "Tắt thông báo hội thoại"
-            } else {
-                "Bật lại thông báo hội thoại"
-            },
-        )?;
-        if !self
-            .store
-            .matches_account_epoch(&expected_uin, expected_epoch)
+            .await
         {
-            return Ok(());
-        }
+            Ok(ack) => {
+                ensure_ack_ok(
+                    ack,
+                    if mute {
+                        "Tắt thông báo hội thoại"
+                    } else {
+                        "Bật lại thông báo hội thoại"
+                    },
+                )?;
+                if !self
+                    .store
+                    .matches_account_epoch(&expected_uin, expected_epoch)
+                {
+                    return Ok(());
+                }
+                if let Err(StoreError::Storage(err)) = self
+                    .store
+                    .delete_outbox_mutation_if_older_for(
+                        &expected_uin,
+                        expected_epoch,
+                        entity_id,
+                        OutboxOp::SetMute,
+                        client_ts_ms,
+                    )
+                    .await
+                {
+                    crate::logger::log_error("core::outbox", &format!("clear mute outbox: {err}"));
+                }
+                false
+            }
+            Err(err) if is_transient_offline_error(&err) => {
+                if !self
+                    .store
+                    .matches_account_epoch(&expected_uin, expected_epoch)
+                {
+                    return Ok(());
+                }
+                let pending = PendingMutation::new(
+                    canonical_id.clone(),
+                    is_group,
+                    OutboxMutationPayload::SetMute { mute, duration_sec },
+                    client_ts_ms,
+                );
+                match self
+                    .store
+                    .enqueue_outbox_mutation_for(&expected_uin, expected_epoch, pending)
+                    .await
+                {
+                    Ok(()) => {
+                        self.outbox_dirty
+                            .store(true, std::sync::atomic::Ordering::Release);
+                        if !self
+                            .is_offline
+                            .swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            self.emit(CoreEvent::SessionUnreachable(
+                                "Đang ở chế độ ngoại tuyến — đã lưu thay đổi cục bộ, sẽ tự đồng bộ khi có mạng"
+                                    .into(),
+                            ));
+                        }
+                    }
+                    Err(StoreError::StaleEpoch) => return Ok(()),
+                    Err(StoreError::Storage(store_err)) => return Err(store_err),
+                }
+                true
+            }
+            Err(err) => return Err(err),
+        };
 
         let now = unix_now();
         let (muted, muted_until, settings_until) = resolve_mute_state(mute, duration_sec, now);
 
-        let canonical_id = self.canonical_thread_id(thread_id, is_group);
         let aliases = thread_id_aliases(thread_id, is_group);
         if !self
             .commit_presentation_patches(
@@ -361,36 +592,38 @@ impl CoreEngine {
             }
         });
 
-        if let Ok(snap) = transport.get_mute_snapshot(now).await {
-            if !self
-                .store
-                .matches_account_epoch(&expected_uin, expected_epoch)
-            {
-                return Ok(());
-            }
-            let known = self.known_threads_snapshot();
-            let mut normalized = self.normalize_mute_map(snap.mutes);
-            for alias in &aliases {
-                normalized.remove(alias);
-            }
-            if let Some(until) = settings_until {
-                normalized.entry(canonical_id.clone()).or_insert(until);
-            }
-            updated = self.update_settings_with(|settings| {
+        if !queued_offline {
+            if let Ok(snap) = transport.get_mute_snapshot(now).await {
+                if !self
+                    .store
+                    .matches_account_epoch(&expected_uin, expected_epoch)
+                {
+                    return Ok(());
+                }
+                let known = self.known_threads_snapshot();
+                let mut normalized = self.normalize_mute_map(snap.mutes);
                 for alias in &aliases {
-                    settings.muted_threads.remove(alias);
+                    normalized.remove(alias);
                 }
-                for (k, &until) in &normalized {
-                    let grp = is_group_id(&known, k);
-                    for alias in thread_id_aliases(k, grp) {
-                        if alias != *k {
-                            settings.muted_threads.remove(&alias);
-                        }
+                if let Some(until) = settings_until {
+                    normalized.entry(canonical_id.clone()).or_insert(until);
+                }
+                updated = self.update_settings_with(|settings| {
+                    for alias in &aliases {
+                        settings.muted_threads.remove(alias);
                     }
-                    settings.muted_threads.insert(k.clone(), until);
-                }
-            });
-            self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+                    for (k, &until) in &normalized {
+                        let grp = is_group_id(&known, k);
+                        for alias in thread_id_aliases(k, grp) {
+                            if alias != *k {
+                                settings.muted_threads.remove(&alias);
+                            }
+                        }
+                        settings.muted_threads.insert(k.clone(), until);
+                    }
+                });
+                self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+            }
         }
 
         if self
@@ -1127,6 +1360,31 @@ impl CoreEngine {
             self.sync_pinned_conversations(s, expected_uin, expected_epoch)
                 .await;
         } else if !effects.pinned_events.is_empty() {
+            let mut stale_pin_keys: Vec<(String, OutboxOp, i64)> = Vec::new();
+            for ev in &effects.pinned_events {
+                let ts_ms = normalize_ts_ms(ev.ts);
+                if ts_ms > 0 {
+                    for item in &ev.items {
+                        stale_pin_keys.push((
+                            canonical_outbox_entity_id(&item.thread_id, item.is_group),
+                            OutboxOp::Pin,
+                            ts_ms,
+                        ));
+                    }
+                }
+            }
+            if !stale_pin_keys.is_empty() {
+                if let Err(StoreError::Storage(err)) = self
+                    .store
+                    .prune_stale_outbox_mutations_for(expected_uin, expected_epoch, stale_pin_keys)
+                    .await
+                {
+                    crate::logger::log_error(
+                        "core::outbox",
+                        &format!("prune stale pin outbox: {err}"),
+                    );
+                }
+            }
             self.apply_pinned_controls(expected_uin, expected_epoch, effects.pinned_events)
                 .await;
         }
@@ -1139,6 +1397,24 @@ impl CoreEngine {
         if let Some(mutes) = effects.mutes {
             let normalized = self.sync_mute_snapshot_into_settings(mutes);
             self.emit(CoreEvent::MuteSnapshotSynced(normalized));
+        }
+        let mut stale_outbox_keys: Vec<(String, OutboxOp, i64)> = Vec::new();
+        for (entity_id, ts_ms) in &effects.mute_control_timestamps_ms {
+            if *ts_ms > 0 {
+                stale_outbox_keys.push((entity_id.clone(), OutboxOp::SetMute, *ts_ms));
+            }
+        }
+        if !stale_outbox_keys.is_empty() {
+            if let Err(StoreError::Storage(err)) = self
+                .store
+                .prune_stale_outbox_mutations_for(expected_uin, expected_epoch, stale_outbox_keys)
+                .await
+            {
+                crate::logger::log_error(
+                    "core::outbox",
+                    &format!("prune stale mute outbox: {err}"),
+                );
+            }
         }
         if !effects.mute_events.is_empty() {
             self.emit(CoreEvent::MuteEventsReceived(effects.mute_events));
@@ -1162,7 +1438,170 @@ impl CoreEngine {
             self.sync_contact_aliases_from_server(s, expected_uin, expected_epoch, 4)
                 .await;
         }
+        if effects.sync_labels_from_server {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.sync_conversation_labels_for_session(s, expected_uin, expected_epoch)
+                .await;
+        }
         self.store
             .matches_account_epoch(expected_uin, expected_epoch)
+    }
+}
+
+impl CoreEngine {
+    fn reconcile_labels_into_settings(
+        &self,
+        snapshot: &crate::protocol::messaging::threads::labels::ConversationLabelsSnapshot,
+    ) {
+        let mapped =
+            crate::protocol::messaging::threads::labels::build_thread_labels_map(&snapshot.labels);
+        let mut changed = false;
+        let next_settings = self.settings.update_with(|settings| {
+            if settings.thread_labels != mapped {
+                settings.thread_labels = mapped;
+                changed = true;
+            }
+        });
+        if changed {
+            self.emit(CoreEvent::SettingsUpdated(next_settings));
+        }
+    }
+
+    fn apply_synced_conversation_labels(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        snapshot: crate::protocol::messaging::threads::labels::ConversationLabelsSnapshot,
+    ) {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
+        self.replace_conversation_labels(snapshot.clone());
+        self.reconcile_labels_into_settings(&snapshot);
+        self.emit(CoreEvent::ConversationLabelsSynced(snapshot));
+    }
+
+    pub(in crate::core::engine) async fn sync_conversation_labels_for_session(
+        &self,
+        s: &Session,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) {
+        if !self
+            .store
+            .matches_account_epoch(expected_uin, expected_epoch)
+        {
+            return;
+        }
+        let _guard = self.label_sync_lock.lock().await;
+        match crate::protocol::messaging::threads::labels::fetch_conversation_labels(s).await {
+            Ok(snapshot) => {
+                self.apply_synced_conversation_labels(expected_uin, expected_epoch, snapshot);
+            }
+            Err(e) => {
+                crate::logger::log_error("core::sync_conversation_labels", &e.to_string());
+            }
+        }
+    }
+
+    pub async fn sync_conversation_labels(&self) -> anyhow::Result<()> {
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let snapshot =
+            crate::protocol::messaging::threads::labels::fetch_conversation_labels(&s).await?;
+        self.apply_synced_conversation_labels(&uin, epoch, snapshot);
+        Ok(())
+    }
+
+    pub async fn set_thread_label(
+        &self,
+        thread_id: String,
+        is_group: bool,
+        label_id: Option<u32>,
+    ) -> anyhow::Result<()> {
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let current = Some(self.conversation_labels_snapshot());
+        let updated =
+            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+                &s,
+                current,
+                |labels| {
+                    crate::protocol::messaging::threads::labels::apply_thread_label_assignment(
+                        labels, &thread_id, is_group, label_id,
+                    );
+                },
+            )
+            .await?;
+        self.apply_synced_conversation_labels(&uin, epoch, updated);
+        Ok(())
+    }
+
+    pub async fn save_label_definition(
+        &self,
+        id: Option<u32>,
+        text: String,
+        emoji: String,
+        color: String,
+    ) -> anyhow::Result<()> {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            anyhow::bail!("Tên thẻ không được để trống");
+        }
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let current = Some(self.conversation_labels_snapshot());
+        let updated =
+            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+                &s,
+                current,
+                |labels| {
+                    crate::protocol::messaging::threads::labels::upsert_label_definition(
+                        labels,
+                        id,
+                        trimmed.clone(),
+                        emoji.clone(),
+                        color.clone(),
+                    );
+                },
+            )
+            .await?;
+        self.apply_synced_conversation_labels(&uin, epoch, updated);
+        Ok(())
+    }
+
+    pub async fn delete_label_definition(&self, id: u32) -> anyhow::Result<()> {
+        let _guard = self.label_sync_lock.lock().await;
+        let s = self.session_snapshot();
+        let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+        let epoch = self.store.current_epoch();
+        let current = Some(self.conversation_labels_snapshot());
+        let updated =
+            crate::protocol::messaging::threads::labels::update_conversation_labels_with_retry(
+                &s,
+                current,
+                |labels| {
+                    crate::protocol::messaging::threads::labels::delete_label_definition(
+                        labels, id,
+                    );
+                },
+            )
+            .await?;
+        self.apply_synced_conversation_labels(&uin, epoch, updated);
+        Ok(())
     }
 }

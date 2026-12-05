@@ -61,28 +61,44 @@ fn apply_synced_profile_updates_and_preserves_login_avatar() {
 
 struct StubThreadTransport {
     pin_err: Option<&'static str>,
+    pin_ack: ActionAck,
+    mute_err: Option<&'static str>,
     mute_ack: ActionAck,
+    unread_err: Option<&'static str>,
+    unread_ack: ActionAck,
     hide_ack: ActionAck,
     delete_ack: ActionAck,
     delete_err: Option<&'static str>,
     mute_snapshot: std::collections::HashMap<String, i64>,
+    mute_snapshot_raw: Option<serde_json::Value>,
+    pinned_refs: Vec<PinnedThreadRef>,
+    manual_unreads: Vec<crate::protocol::messaging::unread::ManualUnreadMark>,
     hidden_pin_ack: ActionAck,
     reset_pin_ack: ActionAck,
     on_before_return: Option<Arc<dyn Fn() + Send + Sync>>,
+    recorded_ops: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl Default for StubThreadTransport {
     fn default() -> Self {
         Self {
             pin_err: None,
+            pin_ack: ActionAck::ok(),
+            mute_err: None,
             mute_ack: ActionAck::ok(),
+            unread_err: None,
+            unread_ack: ActionAck::ok(),
             hide_ack: ActionAck::ok(),
             delete_ack: ActionAck::ok(),
             delete_err: None,
             mute_snapshot: std::collections::HashMap::new(),
+            mute_snapshot_raw: None,
+            pinned_refs: Vec::new(),
+            manual_unreads: Vec::new(),
             hidden_pin_ack: ActionAck::ok(),
             reset_pin_ack: ActionAck::ok(),
             on_before_return: None,
+            recorded_ops: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 }
@@ -90,35 +106,50 @@ impl Default for StubThreadTransport {
 impl ThreadMutationTransport for StubThreadTransport {
     async fn update_pinned(
         &self,
-        _thread_id: &str,
+        thread_id: &str,
         _is_group: bool,
-        _pin: bool,
+        pin: bool,
     ) -> Result<ActionAck> {
         if let Some(cb) = &self.on_before_return {
             cb();
         }
+        self.recorded_ops
+            .lock()
+            .unwrap()
+            .push(format!("pin:{thread_id}:{pin}"));
         if let Some(msg) = self.pin_err {
             anyhow::bail!("{msg}");
         }
-        Ok(ActionAck::ok())
+        Ok(self.pin_ack.clone())
     }
 
     async fn set_muted(
         &self,
-        _thread_id: &str,
+        thread_id: &str,
         _is_group: bool,
-        _duration_sec: i64,
-        _mute: bool,
+        duration_sec: i64,
+        mute: bool,
     ) -> Result<ActionAck> {
         if let Some(cb) = &self.on_before_return {
             cb();
         }
+        self.recorded_ops
+            .lock()
+            .unwrap()
+            .push(format!("mute:{thread_id}:{mute}:{duration_sec}"));
+        if let Some(msg) = self.mute_err {
+            anyhow::bail!("{msg}");
+        }
         Ok(self.mute_ack.clone())
     }
 
-    async fn get_mute_snapshot(&self, _now_unix: i64) -> Result<MuteSnapshot> {
+    async fn get_mute_snapshot(&self, now_unix: i64) -> Result<MuteSnapshot> {
+        if let Some(raw) = &self.mute_snapshot_raw {
+            return Ok(MuteSnapshot::from_wire(raw.clone(), now_unix));
+        }
         let mut snap = MuteSnapshot::default();
         snap.mutes = self.mute_snapshot.clone();
+        snap.authoritative = true;
         Ok(snap)
     }
 
@@ -161,11 +192,36 @@ impl ThreadMutationTransport for StubThreadTransport {
     }
 
     async fn get_pinned_refs(&self) -> Result<Vec<PinnedThreadRef>> {
-        Ok(Vec::new())
+        Ok(self.pinned_refs.clone())
     }
 
     async fn get_hidden_conversations(&self) -> Result<HiddenChatSnapshot> {
         Ok(HiddenChatSnapshot::default())
+    }
+
+    async fn set_unread_mark(
+        &self,
+        thread_id: &str,
+        _is_group: bool,
+        unread: bool,
+    ) -> Result<ActionAck> {
+        if let Some(cb) = &self.on_before_return {
+            cb();
+        }
+        self.recorded_ops
+            .lock()
+            .unwrap()
+            .push(format!("unread:{thread_id}:{unread}"));
+        if let Some(msg) = self.unread_err {
+            anyhow::bail!("{msg}");
+        }
+        Ok(self.unread_ack.clone())
+    }
+
+    async fn fetch_manual_unread_marks(
+        &self,
+    ) -> Result<Vec<crate::protocol::messaging::unread::ManualUnreadMark>> {
+        Ok(self.manual_unreads.clone())
     }
 }
 
@@ -288,7 +344,10 @@ async fn pin_mute_hide_failure_leaves_settings_and_store_unchanged() {
         .build();
 
     let failing_transport = StubThreadTransport {
-        pin_err: Some("network error"),
+        pin_ack: ActionAck {
+            error_code: Some(500),
+            error_message: Some("Server error".into()),
+        },
         mute_ack: ActionAck {
             error_code: Some(600),
             error_message: Some("Session expired".into()),
@@ -1141,4 +1200,391 @@ async fn resolve_delete_conversation_anchor_falls_back_past_invalid_latest_group
     assert_eq!(anchor.owner_id, "800004");
     assert_eq!(anchor.cli_msg_id, "1796304718670");
     assert_eq!(anchor.global_msg_id, "8558233949970");
+}
+
+fn build_outbox_test_engine(db_name: &str) -> (tempfile::TempDir, Arc<CoreEngine>) {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join(db_name);
+    let key_store = crate::common::keyring_store::MasterKeyStore::with_backend(Arc::new(
+        crate::common::keyring_store::InMemoryKeyringBackend::default(),
+    ));
+    let mut session = Session::new(
+        crate::common::data_dir::AppPaths::new(dir.path()),
+        false,
+        false,
+    )
+    .unwrap();
+    session.login = Some(LoginInfo {
+        uin: "100".into(),
+        display_name: "Tester".into(),
+        avatar: String::new(),
+        zpw_enk: String::new(),
+        zpw_sek: String::new(),
+        send2me_id: String::new(),
+    });
+    let engine = CoreEngine::builder(session)
+        .db_path(db_path.to_string_lossy().into_owned())
+        .key_store(key_store)
+        .call_audio_mode(crate::core::CallAudioMode::Null)
+        .persist_settings(false)
+        .build();
+    (dir, engine)
+}
+
+#[test]
+fn is_transient_offline_error_rejects_logged_out_auth_and_http_4xx() {
+    use super::outbox::is_transient_offline_error;
+    use crate::protocol::session::SessionError;
+
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "chưa đăng nhập"
+    )));
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "no session key yet (pre-login)"
+    )));
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "HTTP 400 Bad Request"
+    )));
+    assert!(!is_transient_offline_error(&anyhow::anyhow!(
+        "HTTP 403 Forbidden"
+    )));
+    assert!(!is_transient_offline_error(
+        &SessionError::new(600, "expired").into()
+    ));
+    assert!(!is_transient_offline_error(
+        &SessionError::new(-102, "expired").into()
+    ));
+    assert!(is_transient_offline_error(&anyhow::anyhow!(
+        "connect timeout"
+    )));
+    assert!(is_transient_offline_error(&anyhow::anyhow!(
+        "dns error: failed to lookup address"
+    )));
+    assert!(is_transient_offline_error(&anyhow::anyhow!(
+        "HTTP 503 Service Unavailable"
+    )));
+    assert!(is_transient_offline_error(&anyhow::Error::new(
+        std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "refused")
+    )));
+}
+
+#[test]
+fn manual_unread_mark_does_not_collide_between_dm_and_group_same_numeric_id() {
+    use super::outbox::{decide_outbox_action, OutboxDecision, ReconcileServerState};
+
+    let group_entry = crate::storage::PendingMutation::new(
+        "g12345",
+        true,
+        crate::storage::OutboxMutationPayload::MarkUnread { unread: true },
+        1_000,
+    );
+    let server = ReconcileServerState {
+        manual_unreads: Some(vec![crate::protocol::messaging::unread::ManualUnreadMark {
+            thread_id: "12345".into(),
+            client_message_id: String::new(),
+            from_uid: String::new(),
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        decide_outbox_action(&group_entry, &server),
+        OutboxDecision::Replay
+    ); // (INV-10)
+}
+
+#[tokio::test]
+async fn offline_mutations_coalesce_per_entity_for_mute_pin_and_mark_unread() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_coalesce.db");
+    engine.set_known_threads(vec![("12345".into(), "Group A".into(), true)]);
+
+    let offline = StubThreadTransport {
+        pin_err: Some("connect timeout"),
+        mute_err: Some("connect timeout"),
+        unread_err: Some("connect timeout"),
+        ..Default::default()
+    };
+
+    engine
+        .mute_thread_with(&offline, "g12345", true, 3600, true)
+        .await
+        .unwrap();
+    engine
+        .mute_thread_with(&offline, "12345", true, 0, false)
+        .await
+        .unwrap();
+    engine
+        .pin_thread_with(&offline, "g12345", true, true)
+        .await
+        .unwrap();
+    engine
+        .pin_thread_with(&offline, "12345", true, false)
+        .await
+        .unwrap();
+    engine
+        .mark_thread_unread_with(&offline, "peer_1", false, true)
+        .await;
+    engine
+        .mark_thread_unread_with(&offline, "peer_1", false, false)
+        .await;
+
+    let epoch = engine.store.current_epoch();
+    let pending = engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap();
+    assert_eq!(pending.len(), 3); // (INV-10)
+
+    let mute_entry = pending
+        .iter()
+        .find(|p| p.entity_id == "g12345" && p.op == crate::storage::OutboxOp::SetMute)
+        .unwrap();
+    assert_eq!(
+        mute_entry.payload,
+        crate::storage::OutboxMutationPayload::SetMute {
+            mute: false,
+            duration_sec: 0
+        }
+    );
+
+    let pin_entry = pending
+        .iter()
+        .find(|p| p.entity_id == "g12345" && p.op == crate::storage::OutboxOp::Pin)
+        .unwrap();
+    assert_eq!(
+        pin_entry.payload,
+        crate::storage::OutboxMutationPayload::Pin { pin: false }
+    );
+
+    let unread_entry = pending
+        .iter()
+        .find(|p| p.entity_id == "peer_1" && p.op == crate::storage::OutboxOp::MarkUnread)
+        .unwrap();
+    assert_eq!(
+        unread_entry.payload,
+        crate::storage::OutboxMutationPayload::MarkUnread { unread: false }
+    );
+}
+
+#[tokio::test]
+async fn logged_out_pin_or_mute_fails_closed_without_enqueuing_outbox() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_fail_closed.db");
+    let epoch = engine.store.current_epoch();
+
+    let logged_out = StubThreadTransport {
+        pin_err: Some("chưa đăng nhập"),
+        mute_err: Some("no session key yet (pre-login)"),
+        ..Default::default()
+    };
+
+    assert!(engine
+        .pin_thread_with(&logged_out, "peer_1", false, true)
+        .await
+        .is_err());
+    assert!(engine
+        .mute_thread_with(&logged_out, "peer_1", false, -1, true)
+        .await
+        .is_err());
+    assert!(engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap()
+        .is_empty()); // (INV-10)
+}
+
+#[tokio::test]
+async fn reconnect_reconcile_drops_stale_local_mutations_when_server_ts_is_newer() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_collision.db");
+    let epoch = engine.store.current_epoch();
+
+    let t1_ms = 1_700_000_100_000_i64;
+    let t2_sec = 1_700_000_200_i64;
+    engine
+        .store
+        .enqueue_outbox_mutation_for(
+            "100",
+            epoch,
+            crate::storage::PendingMutation::new(
+                "peer_1",
+                false,
+                crate::storage::OutboxMutationPayload::SetMute {
+                    mute: false,
+                    duration_sec: 0,
+                },
+                t1_ms,
+            ),
+        )
+        .await
+        .unwrap();
+    engine
+        .store
+        .enqueue_outbox_mutation_for(
+            "100",
+            epoch,
+            crate::storage::PendingMutation::new(
+                "peer_2",
+                false,
+                crate::storage::OutboxMutationPayload::Pin { pin: true },
+                t1_ms,
+            ),
+        )
+        .await
+        .unwrap();
+
+    let reconnect_transport = StubThreadTransport {
+        mute_snapshot_raw: Some(serde_json::json!({
+            "error_code": 0,
+            "data": {
+                "chatEntries": [{"id": "peer_1", "muteMode": 1, "duration": -1, "startTime": t2_sec}],
+                "groupChatEntries": []
+            }
+        })),
+        pinned_refs: Vec::new(),
+        ..Default::default()
+    };
+    let mut preloaded = super::outbox::ReconcileServerState::default();
+    preloaded.ingest_pinned_controls(&[crate::protocol::messaging::threads::PinnedControlEvent {
+        items: vec![PinnedThreadRef {
+            thread_id: "peer_2".into(),
+            is_group: false,
+        }],
+        pin: false,
+        ts: t2_sec,
+    }]);
+
+    let report = engine
+        .reconcile_outbox_with(&reconnect_transport, "100", epoch, Some(preloaded))
+        .await;
+    assert_eq!(report.dropped_stale, 2); // (INV-10)
+    assert_eq!(report.replayed, 0);
+    assert!(
+        reconnect_transport.recorded_ops.lock().unwrap().is_empty(),
+        "stale local mutations must never issue outbound write RPCs"
+    );
+    assert!(engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(engine.settings().muted_threads.get("peer_1"), Some(&-1));
+    assert!(!engine
+        .settings()
+        .pinned_threads
+        .contains(&"peer_2".to_string()));
+}
+
+#[tokio::test]
+async fn reconnect_reconcile_replays_newer_local_mutations_and_patches_threads() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_replay.db");
+    let epoch = engine.store.current_epoch();
+
+    let server_old_sec = 1_700_000_050_i64;
+    let client_newer_ms = 1_700_000_200_000_i64;
+    engine
+        .store
+        .enqueue_outbox_mutation_for(
+            "100",
+            epoch,
+            crate::storage::PendingMutation::new(
+                "peer_1",
+                false,
+                crate::storage::OutboxMutationPayload::SetMute {
+                    mute: false,
+                    duration_sec: 0,
+                },
+                client_newer_ms,
+            ),
+        )
+        .await
+        .unwrap();
+    engine
+        .store
+        .enqueue_outbox_mutation_for(
+            "100",
+            epoch,
+            crate::storage::PendingMutation::new(
+                "peer_2",
+                false,
+                crate::storage::OutboxMutationPayload::Pin { pin: true },
+                client_newer_ms,
+            ),
+        )
+        .await
+        .unwrap();
+    engine
+        .store
+        .enqueue_outbox_mutation_for(
+            "100",
+            epoch,
+            crate::storage::PendingMutation::new(
+                "peer_3",
+                false,
+                crate::storage::OutboxMutationPayload::MarkUnread { unread: true },
+                client_newer_ms,
+            ),
+        )
+        .await
+        .unwrap();
+
+    let reconnect_transport = StubThreadTransport {
+        mute_snapshot_raw: Some(serde_json::json!({
+            "error_code": 0,
+            "data": {
+                "chatEntries": [{"id": "peer_1", "muteMode": 1, "duration": -1, "startTime": server_old_sec}],
+                "groupChatEntries": []
+            }
+        })),
+        pinned_refs: vec![PinnedThreadRef {
+            thread_id: "peer_2".into(),
+            is_group: false,
+        }],
+        manual_unreads: Vec::new(),
+        ..Default::default()
+    };
+
+    let report = engine
+        .reconcile_outbox_with(&reconnect_transport, "100", epoch, None)
+        .await;
+    assert_eq!(report.replayed, 2); // (INV-10)
+    assert_eq!(report.dropped_converged, 1);
+    assert_eq!(report.dropped_stale, 0);
+    let ops = reconnect_transport.recorded_ops.lock().unwrap().clone();
+    assert!(ops.iter().any(|op| op == "mute:peer_1:false:0"));
+    assert!(ops.iter().any(|op| op == "unread:peer_3:true"));
+    assert!(!ops.iter().any(|op| op.starts_with("pin:peer_2")));
+
+    let mut threads = vec![Thread {
+        id: "peer_3".into(),
+        name: "Peer 3".into(),
+        is_group: false,
+        ..Default::default()
+    }];
+    report.apply_to_threads(&mut threads);
+    assert!(threads[0].unread.marked_unread); // (INV-10)
+
+    assert!(engine
+        .store
+        .list_outbox_mutations_for("100", epoch)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(!engine.settings().muted_threads.contains_key("peer_1"));
+}
+
+#[tokio::test]
+async fn mark_thread_unread_for_rejects_stale_epoch_on_account_switch() {
+    let (_dir, engine) = build_outbox_test_engine("outbox_epoch_unread.db");
+    let epoch_a = engine.store.current_epoch();
+    engine.store.switch_account("200");
+
+    let res = engine
+        .store
+        .mark_thread_unread_for("100", epoch_a, "peer_1", true)
+        .await;
+    assert!(matches!(
+        res,
+        Err(crate::core::engine::store_handle::StoreError::StaleEpoch)
+    ));
 }

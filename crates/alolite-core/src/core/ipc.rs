@@ -9,8 +9,8 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, GifCategory, GifItem, LinkMetadata, OutgoingMention, StickerItem, StickerPackInfo,
-    Thread,
+    ChatMessage, ConversationLabelsSnapshot, CreatePollRequest, GifCategory, GifItem, LinkMetadata,
+    OutgoingMention, PollDetail, PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
@@ -57,6 +57,7 @@ pub struct CoreBootstrapSnapshot {
     pub avatar: Option<String>,
     pub threads: Vec<Thread>,
     pub contact_aliases: HashMap<String, String>,
+    pub conversation_labels: ConversationLabelsSnapshot,
     pub settings: AppSettings,
     pub saved_accounts: Vec<AccountProfile>,
     pub popular_stickers: Vec<StickerItem>,
@@ -195,6 +196,12 @@ pub enum CoreEventDto {
         name: String,
         items: Vec<StickerItem>,
     },
+    StickerDetailLoaded {
+        item: StickerItem,
+    },
+    StickerDetailFailed {
+        sticker_id: u64,
+    },
     StickerSearchResults {
         keyword: String,
         items: Vec<StickerItem>,
@@ -248,6 +255,12 @@ pub enum CoreEventDto {
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
     ContactAliasesSynced {
         aliases: HashMap<String, String>,
+    },
+    ConversationLabelsSynced {
+        snapshot: ConversationLabelsSnapshot,
+    },
+    ServerAutoReplyRulesSynced {
+        snapshot: crate::protocol::business::ServerAutoReplySnapshot,
     },
     QuoteSent {
         client_message_id: String,
@@ -394,6 +407,29 @@ pub enum CoreEventDto {
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
     },
+    PollCreated {
+        poll: PollDetail,
+    },
+    PollDetailLoaded {
+        poll: PollDetail,
+    },
+    PollUpdated {
+        poll: PollDetail,
+    },
+    PollRealtimeUpdated {
+        update: PollRealtimeUpdate,
+    },
+    PollLocked {
+        poll_id: i64,
+    },
+    PollShared {
+        poll_id: i64,
+    },
+    PollActionFailed {
+        action: String,
+        poll_id: Option<i64>,
+        error: String,
+    },
 }
 
 impl From<CoreEvent> for CoreEventDto {
@@ -490,6 +526,10 @@ impl From<CoreEvent> for CoreEventDto {
                 name,
                 items,
             },
+            CoreEvent::StickerDetailLoaded { item } => Self::StickerDetailLoaded { item },
+            CoreEvent::StickerDetailFailed { sticker_id } => {
+                Self::StickerDetailFailed { sticker_id }
+            }
             CoreEvent::StickerSearchResults { keyword, items } => {
                 Self::StickerSearchResults { keyword, items }
             }
@@ -557,6 +597,12 @@ impl From<CoreEvent> for CoreEventDto {
             },
             CoreEvent::FriendRequestsLoaded(requests) => Self::FriendRequestsLoaded(requests),
             CoreEvent::ContactAliasesSynced(aliases) => Self::ContactAliasesSynced { aliases },
+            CoreEvent::ConversationLabelsSynced(snapshot) => {
+                Self::ConversationLabelsSynced { snapshot }
+            }
+            CoreEvent::ServerAutoReplyRulesSynced(snapshot) => {
+                Self::ServerAutoReplyRulesSynced { snapshot }
+            }
             CoreEvent::QuoteSent {
                 client_message_id,
                 thread_id,
@@ -796,12 +842,37 @@ impl From<CoreEvent> for CoreEventDto {
                 mic_gain_pct,
                 speaker_gain_pct,
             },
+            CoreEvent::PollCreated { poll } => Self::PollCreated { poll },
+            CoreEvent::PollDetailLoaded { poll } => Self::PollDetailLoaded { poll },
+            CoreEvent::PollUpdated { poll } => Self::PollUpdated { poll },
+            CoreEvent::PollRealtimeUpdated { update } => Self::PollRealtimeUpdated { update },
+            CoreEvent::PollLocked { poll_id } => Self::PollLocked { poll_id },
+            CoreEvent::PollShared { poll_id } => Self::PollShared { poll_id },
+            CoreEvent::PollActionFailed {
+                action,
+                poll_id,
+                error,
+            } => Self::PollActionFailed {
+                action,
+                poll_id,
+                error,
+            },
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn core_error_dto_sanitizes_raw_reqwest_url_into_vietnamese_network_error() {
+        let dto = CoreErrorDto::from_error(
+            "error sending request for url (https://tt-chat3-wpa.chat.zalo.me/api/message/deleteconver?zpw_ver=695&zpw_type=23)",
+        );
+        assert_eq!(dto.code, CoreErrorCode::Network);
+        assert!(!dto.message.contains("http"));
+        assert!(dto.message.contains("Không có kết nối mạng"));
+    }
+
     use super::*;
     use crate::core::events::CoreImageData;
 
@@ -965,8 +1036,14 @@ impl CoreErrorCode {
         } else if lower.contains("network")
             || lower.contains("mạng")
             || lower.contains("timeout")
+            || lower.contains("timed out")
             || lower.contains("connect")
             || lower.contains("kết nối")
+            || lower.contains("error sending request")
+            || lower.contains("dns error")
+            || lower.contains("offline")
+            || lower.contains("unreachable")
+            || lower.contains("broken pipe")
         {
             Some(Self::Network)
         } else if lower.contains("not found") || lower.contains("không tìm thấy") {
@@ -1020,8 +1097,9 @@ impl CoreErrorDto {
     }
 
     pub fn from_error(err: impl std::fmt::Display) -> Self {
-        let message = err.to_string();
-        let code = CoreErrorCode::classify(&message);
+        let raw = err.to_string();
+        let code = CoreErrorCode::classify(&raw);
+        let message = sanitize_user_error_message(&raw);
         Self { code, message }
     }
 
@@ -1030,6 +1108,23 @@ impl CoreErrorDto {
             code: CoreErrorCode::Internal,
             message: message.into(),
         }
+    }
+}
+
+pub(crate) fn sanitize_user_error_message(raw: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let is_raw_transport = lower.contains("error sending request")
+        || lower.contains("dns error")
+        || lower.contains("connection refused")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("timed out")
+        || lower.contains("http://")
+        || lower.contains("https://");
+    if is_raw_transport {
+        "Không có kết nối mạng. Vui lòng kiểm tra kết nối và thử lại.".to_string()
+    } else {
+        raw.to_string()
     }
 }
 
@@ -1143,6 +1238,9 @@ pub enum CoreCommand {
         cate_id: u64,
         name: String,
     },
+    FetchStickerDetail {
+        sticker_id: u64,
+    },
     SearchStickers {
         keyword: String,
     },
@@ -1242,6 +1340,21 @@ pub enum CoreCommand {
         friend_id: String,
         alias: String,
     },
+    SyncConversationLabels,
+    SetThreadLabel {
+        thread_id: String,
+        is_group: bool,
+        label_id: Option<u32>,
+    },
+    SaveLabelDefinition {
+        id: Option<u32>,
+        text: String,
+        emoji: String,
+        color: String,
+    },
+    DeleteLabelDefinition {
+        id: u32,
+    },
     DismissRecommendation {
         user_id: String,
     },
@@ -1261,6 +1374,17 @@ pub enum CoreCommand {
     },
     SaveAutoreplyRules {
         rules: Vec<crate::core::AutoReplyRule>,
+    },
+    SyncServerAutoReplyRules,
+    CreateServerAutoReplyRule {
+        draft: crate::protocol::business::ServerAutoReplyDraft,
+    },
+    UpdateServerAutoReplyRule {
+        id: i64,
+        draft: crate::protocol::business::ServerAutoReplyDraft,
+    },
+    DeleteServerAutoReplyRule {
+        id: i64,
     },
     StartCall {
         peer_id: String,
@@ -1302,5 +1426,27 @@ pub enum CoreCommand {
         is_group: bool,
         msg: ChatMessage,
         target: crate::protocol::messaging::MessageDeleteTarget,
+    },
+    CreatePoll {
+        request: CreatePollRequest,
+    },
+    GetPollDetail {
+        poll_id: i64,
+    },
+    VotePoll {
+        poll_id: i64,
+        option_ids: Vec<i64>,
+    },
+    AddPollOption {
+        poll_id: i64,
+        new_options: Vec<String>,
+        #[serde(default)]
+        voted_option_ids: Vec<i64>,
+    },
+    SharePoll {
+        poll_id: i64,
+    },
+    LockPoll {
+        poll_id: i64,
     },
 }

@@ -151,6 +151,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Test",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [t1, t2],
       settings,
       saved_accounts: [],
@@ -219,6 +220,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [t1, t2],
       settings,
       saved_accounts: [],
@@ -276,6 +278,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [newer, older],
       settings,
       saved_accounts: [],
@@ -318,6 +321,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [baseThread],
       settings,
       saved_accounts: [],
@@ -491,6 +495,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [],
       settings,
       saved_accounts: [],
@@ -644,6 +649,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [t1],
       settings,
       saved_accounts: [],
@@ -795,6 +801,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [pinnedThread, newerThread],
       settings,
       saved_accounts: [],
@@ -847,6 +854,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       avatar: null,
       threads: [],
       contact_aliases: { "1001": "Anh Minh" },
+      conversation_labels: { labels: [], version: 0 },
       settings: makeSettings(),
       saved_accounts: [],
       popular_stickers: [],
@@ -1056,6 +1064,125 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useUIStore.getState().wipeConfirmOpen).toBe(false);
   });
 
+  it("hydrates and updates conversationLabels on bootstrapStores and ConversationLabelsSynced (#296)", () => {
+    bootstrapStores({
+      app_version: "0.1.0",
+      dev_mode: false,
+      logged_in: true,
+      uin: "u_1",
+      display_name: "Minh",
+      avatar: null,
+      threads: [],
+      contact_aliases: {},
+      conversation_labels: {
+        version: 5,
+        labels: [
+          { id: 1, text: "Công việc", emoji: "", color: "#2563eb", conversations: ["1001"] },
+        ],
+      },
+      settings: makeSettings(),
+      saved_accounts: [],
+      popular_stickers: [],
+      onion_stickers: [],
+      pinned_packs: [],
+      app_logo_data_url: "",
+      active_db_path: "/tmp/test.db",
+      sync_running: false,
+      phone_sync_running: false,
+      inline_video_supported: true,
+      inline_video_reason: null,
+      voice_call_supported: true,
+      voice_call_reason: null,
+    });
+
+    expect(useChatStore.getState().conversationLabels).toHaveLength(1);
+    expect(useChatStore.getState().conversationLabelsVersion).toBe(5);
+    useChatStore.getState().setSelectedLabelId(1);
+
+    dispatchCoreEvent({
+      type: "ConversationLabelsSynced",
+      payload: {
+        snapshot: {
+          version: 6,
+          labels: [],
+        },
+      },
+    });
+    expect(useChatStore.getState().conversationLabels).toHaveLength(0);
+    expect(useChatStore.getState().conversationLabelsVersion).toBe(6);
+    expect(useChatStore.getState().selectedLabelId).toBeNull();
+
+    dispatchCoreEvent({
+      type: "ConversationLabelsSynced",
+      payload: {
+        snapshot: {
+          version: 7,
+          labels: [
+            { id: 2, text: "Gia đình", emoji: "", color: "#16a34a", conversations: ["1002"] },
+          ],
+        },
+      },
+    });
+    useChatStore.getState().setSelectedLabelId(2);
+    dispatchCoreEvent({ type: "LoggedOut" });
+    expect(useChatStore.getState().conversationLabels).toHaveLength(0);
+    expect(useChatStore.getState().conversationLabelsVersion).toBe(0);
+    expect(useChatStore.getState().selectedLabelId).toBeNull();
+  });
+
+  it("routes StickerDetailLoaded and StickerPackItemsLoaded into stickerDetails cache (#254)", () => {
+    dispatchCoreEvent({
+      type: "StickerDetailLoaded",
+      payload: {
+        item: {
+          sticker_id: 101001,
+          cate_id: 12815,
+          sticker_type: 7,
+          label: "Bé Hai #1",
+          sprite_url: "https://stc-stick.zdn.vn/sprites/101001.png",
+          total_frames: 10,
+          duration_ms: 80,
+          fkey: 0,
+          ext: 1,
+        },
+      },
+    });
+    expect(usePickerCatalogStore.getState().stickerDetails[101001]?.total_frames).toBe(10);
+
+    dispatchCoreEvent({
+      type: "StickerPackItemsLoaded",
+      payload: {
+        cate_id: 12815,
+        name: "Bé Hai",
+        items: [
+          {
+            sticker_id: 101002,
+            cate_id: 12815,
+            sticker_type: 7,
+            label: "Bé Hai #2",
+            sprite_url: "https://stc-stick.zdn.vn/sprites/101002.png",
+            total_frames: 8,
+            duration_ms: 100,
+            fkey: 0,
+            ext: 1,
+          },
+        ],
+      },
+    });
+    expect(usePickerCatalogStore.getState().stickerDetails[101002]?.sprite_url).toBe(
+      "https://stc-stick.zdn.vn/sprites/101002.png",
+    );
+
+    expect(usePickerCatalogStore.getState().beginStickerDetailFetch(101003)).toBe(true);
+    expect(usePickerCatalogStore.getState().beginStickerDetailFetch(101003)).toBe(false);
+    dispatchCoreEvent({ type: "StickerDetailFailed", payload: { sticker_id: 101003 } });
+    expect(usePickerCatalogStore.getState().beginStickerDetailFetch(101003)).toBe(true);
+
+    dispatchCoreEvent({ type: "LoggedOut" });
+    expect(usePickerCatalogStore.getState().stickerDetails[101001]).toBeUndefined();
+    expect(usePickerCatalogStore.getState().stickerDetailInFlight[101003]).toBeUndefined();
+  });
+
   it("preserves server-only MuteEventsReceived with null settings_until across unrelated SettingsUpdated", () => {
     const settings = makeSettings();
     bootstrapStores({
@@ -1066,6 +1193,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       display_name: "Me",
       avatar: null,
       contact_aliases: {},
+      conversation_labels: { labels: [], version: 0 },
       threads: [makeThread("t_mute", "Muted Peer", 1000)],
       settings,
       saved_accounts: [],

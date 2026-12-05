@@ -569,6 +569,11 @@ pub mod sticker {
         ApiDomain::Sticker,
         "/api/message/sticker/category/detail",
     );
+    pub const STICKER_DETAIL: CommandSpec = CommandSpec::new(
+        11279,
+        ApiDomain::Sticker,
+        "/api/message/sticker/sticker_detail",
+    );
     pub const CATEGORY_DETAIL: CommandSpec = CommandSpec::new(
         11284,
         ApiDomain::Sticker,
@@ -606,6 +611,20 @@ pub mod sticker {
     );
 }
 
+pub mod group_poll {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12080, ApiDomain::GroupPoll, "/api/poll/create");
+    pub const DETAIL: CommandSpec =
+        CommandSpec::new(12081, ApiDomain::GroupPoll, "/api/poll/detail");
+    pub const OPTION_ADD: CommandSpec =
+        CommandSpec::new(12083, ApiDomain::GroupPoll, "/api/poll/option/add");
+    pub const VOTE: CommandSpec = CommandSpec::new(12084, ApiDomain::GroupPoll, "/api/poll/vote");
+    pub const SHARE: CommandSpec = CommandSpec::new(12085, ApiDomain::GroupPoll, "/api/poll/share");
+    pub const END: CommandSpec = CommandSpec::new(12089, ApiDomain::GroupPoll, "/api/poll/end");
+}
+
 pub mod voice_call {
     use super::{ApiDomain, CommandSpec};
 
@@ -635,6 +654,19 @@ pub mod voice_call {
         CommandSpec::new(11311, ApiDomain::VoiceCall, "/api/voicecall/logendcall");
     pub const CONF: CommandSpec =
         CommandSpec::new(12006, ApiDomain::VoiceCall, "/api/voicecall/conf");
+}
+
+pub mod auto_reply {
+    use super::{ApiDomain, CommandSpec};
+
+    pub const LIST: CommandSpec =
+        CommandSpec::new(12048, ApiDomain::AutoReply, "/api/autoreply/list");
+    pub const CREATE: CommandSpec =
+        CommandSpec::new(12049, ApiDomain::AutoReply, "/api/autoreply/create");
+    pub const UPDATE: CommandSpec =
+        CommandSpec::new(12050, ApiDomain::AutoReply, "/api/autoreply/update");
+    pub const DELETE: CommandSpec =
+        CommandSpec::new(12051, ApiDomain::AutoReply, "/api/autoreply/delete");
 }
 
 pub mod ws;
@@ -692,11 +724,18 @@ mod tests {
             social::FRIEND_UNDO,
             social::GROUP_MEMBERS,
             social::PROFILE_LAST_ONLINE,
+            sticker::STICKER_DETAIL,
             sticker::CATEGORY_DETAIL,
             sticker::SUGGEST_KEYWORDS,
             sticker::SUGGEST_STICKERS,
             sticker::SEARCH,
             sticker::CATEGORY_LIST_V2,
+            group_poll::CREATE,
+            group_poll::DETAIL,
+            group_poll::OPTION_ADD,
+            group_poll::VOTE,
+            group_poll::SHARE,
+            group_poll::END,
         ] {
             assert_eq!(lookup_command(spec.id), Some(spec));
         }

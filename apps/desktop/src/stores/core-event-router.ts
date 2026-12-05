@@ -85,6 +85,7 @@ export function bootstrapStores(snap: CoreBootstrapSnapshot): void {
   );
   call.setVoiceCallSupport(snap.voice_call_supported, snap.voice_call_reason ?? null);
   contacts.setContactAliases(snap.contact_aliases);
+  chat.setConversationLabels(snap.conversation_labels);
   chat.hydrateBootstrap({
     threads: snap.threads,
     infoDrawerOpen: snap.settings.info_drawer_open,
@@ -186,11 +187,12 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
     }
 
-    case "SessionUnreachable":
-      ui.setStatusMessage(
-        `Mất kết nối tạm thời: ${event.payload.message || VI_CORE_ERRORS[event.payload.code]}`,
-      );
+    case "SessionUnreachable": {
+      const msg = event.payload.message || VI_CORE_ERRORS[event.payload.code];
+      ui.setStatusMessage(`Mất kết nối tạm thời: ${msg}`);
+      ui.showToast(msg, "info");
       return;
+    }
 
     case "ThreadsUpdated": {
       if (!auth.loggedIn || event.payload.threads.length === 0) return;
@@ -350,6 +352,14 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       catalog.setStickerPackItems(event.payload.cate_id, event.payload.items);
       return;
 
+    case "StickerDetailLoaded":
+      catalog.setStickerDetail(event.payload.item);
+      return;
+
+    case "StickerDetailFailed":
+      catalog.failStickerDetailFetch(event.payload.sticker_id);
+      return;
+
     case "StickerSearchResults":
       catalog.setStickerSearchResults(event.payload.items);
       return;
@@ -392,6 +402,7 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
       return;
 
     case "ComposerStickerSuggestions":
+      catalog.upsertStickerDetails(event.payload.items);
       media.setComposerStickerSuggestions(event.payload.items);
       return;
 
@@ -557,6 +568,10 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "ContactAliasesSynced":
       contacts.setContactAliases(event.payload.aliases);
+      return;
+
+    case "ConversationLabelsSynced":
+      chat.setConversationLabels(event.payload.snapshot);
       return;
 
     case "CallStateChanged":

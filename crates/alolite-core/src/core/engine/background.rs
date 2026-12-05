@@ -125,12 +125,27 @@ impl CoreEngine {
                 if !has_credentials || *root_rx.borrow() {
                     return;
                 }
-                tokio::select! {
-                    _ = wait_cancelled(&mut root_rx) => return,
-                    _ = engine.refresh_threads(false) => {}
-                }
-                if !engine.is_session_verified() || *root_rx.borrow() {
-                    return;
+                let mut backoff_secs = 2u64;
+                loop {
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => return,
+                        _ = engine.refresh_threads(false) => {}
+                    }
+                    if engine.is_session_verified() || *root_rx.borrow() {
+                        break;
+                    }
+                    let should_retry = {
+                        let s = engine.lock_session();
+                        s.has_live_credentials() && !s.is_expired_marked()
+                    };
+                    if !should_retry {
+                        return;
+                    }
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => return,
+                        _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
+                    }
+                    backoff_secs = (backoff_secs.saturating_mul(2)).min(10);
                 }
                 tokio::select! {
                     _ = wait_cancelled(&mut root_rx) => return,
@@ -141,6 +156,10 @@ impl CoreEngine {
                     tokio::select! {
                         _ = wait_cancelled(&mut root_rx) => {}
                         _ = engine.prefetch_stickers_for_session(&s, &uin, epoch) => {}
+                    }
+                    tokio::select! {
+                        _ = wait_cancelled(&mut root_rx) => {}
+                        _ = engine.sync_conversation_labels_for_session(&s, &uin, epoch) => {}
                     }
                 }
             });
@@ -196,6 +215,7 @@ impl CoreEngine {
                 let mut ws_cancel_tx: Option<tokio::sync::watch::Sender<bool>> = None;
                 let mut ws_sek = String::new();
                 let mut ws_epoch = 0u64;
+                let mut ws_gen = 0u64;
                 let mut ws_session: Option<Session> = None;
                 let cancel_active_ws = |tx: &mut Option<tokio::sync::watch::Sender<bool>>,
                                         rx: &mut Option<tokio::sync::mpsc::UnboundedReceiver<crate::socket::WsEvent>>,
@@ -238,11 +258,15 @@ impl CoreEngine {
                         .is_session_verified()
                     {
                         let cur_epoch = engine.store.current_epoch();
+                        let cur_ws_gen = engine.ws_reconnect_gen.load(Ordering::Acquire);
                         let s = engine.lock_session();
                         if s.has_live_credentials() {
                             let sek_ref = s.zpw_sek.as_deref().unwrap_or_default();
                             let need = !sek_ref.is_empty()
-                                && (ws_rx.is_none() || ws_sek != sek_ref || ws_epoch != cur_epoch);
+                                && (ws_rx.is_none()
+                                    || ws_sek != sek_ref
+                                    || ws_epoch != cur_epoch
+                                    || ws_gen != cur_ws_gen);
                             let snap = need.then(|| {
                                 let uin = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
                                 (sek_ref.to_string(), uin, s.clone())
@@ -267,12 +291,14 @@ impl CoreEngine {
                                     );
                                     ws_sek = cur_sek;
                                     ws_epoch = cur_epoch;
+                                    ws_gen = engine.ws_reconnect_gen.load(Ordering::Acquire);
                                     ws_session = Some(s_snap.clone());
                                     let initial_ws =
                                         engine.store.load_ws_queue_state_for(&uin).await;
                                     let ws_state = Arc::new(std::sync::Mutex::new(initial_ws));
                                     let (conn_tx, conn_rx) = tokio::sync::watch::channel(false);
                                     ws_cancel_tx = Some(conn_tx);
+                                    engine.outbox_dirty.store(true, Ordering::Release);
                                     ws_rx = Some(crate::socket::spawn_cancellable(
                                         s_snap,
                                         ws_state,
@@ -466,9 +492,11 @@ impl CoreEngine {
                     expected_epoch,
                     super::threads::prefs::SyncControlEffects {
                         sync_aliases_from_server: outcome.has_alias_sync,
+                        sync_labels_from_server: outcome.has_label_sync,
                         pinned_events: outcome.pinned_events,
                         hidden_chat_events: outcome.hidden_chat_events,
                         mute_events: outcome.mute_events,
+                        mute_control_timestamps_ms: outcome.mute_control_timestamps_ms,
                         sync_controls: outcome.sync_controls,
                         ..Default::default()
                     },
@@ -476,6 +504,10 @@ impl CoreEngine {
                 .await
         {
             return;
+        }
+        if !outcome.poll_updates.is_empty() && self.store.matches_account_epoch(uin, expected_epoch)
+        {
+            self.emit_poll_realtime_updates(outcome.poll_updates);
         }
         if !outcome.threads.is_empty() && self.store.matches_account_epoch(uin, expected_epoch) {
             self.apply_cached_aliases_to_threads(&mut outcome.threads, send2me_id);

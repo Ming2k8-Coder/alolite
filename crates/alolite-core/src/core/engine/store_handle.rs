@@ -17,11 +17,12 @@ use crate::storage::{
     commit_mobile_backup_in_store, commit_phone_sync_in_store, commit_sync_v2_messages_in_store,
     db_path_for_account, import_history_from_path_with_keyring as storage_import_history,
     import_zl_zip_backup_with_keyring as storage_import_zl_zip, load_threads_cache,
-    persist_resolved_thread_names_in_store, persist_threads as storage_persist_threads,
-    persist_threads_with_poll_state, persist_threads_with_ws_state, save_threads_cache,
-    thread_cache::merge_threads_into_cache, thread_cache::remove_cached_message,
-    thread_cache::remove_cached_thread, thread_cache::update_cached_thread_unread, ConvArchive,
-    ImportReport, MessageCursor, MessagePage, MessageStore, SqliteStorePool, StoredMessage,
+    outbox::DEFAULT_OUTBOX_LIST_LIMIT, persist_resolved_thread_names_in_store,
+    persist_threads as storage_persist_threads, persist_threads_with_poll_state,
+    persist_threads_with_ws_state, save_threads_cache, thread_cache::merge_threads_into_cache,
+    thread_cache::remove_cached_message, thread_cache::remove_cached_thread,
+    thread_cache::update_cached_thread_unread, ConvArchive, ImportReport, MessageCursor,
+    MessagePage, MessageStore, OutboxOp, PendingMutation, SqliteStorePool, StoredMessage,
     ZlZipImportOptions, ZlZipImportReport,
 };
 
@@ -646,11 +647,28 @@ impl StoreHandle {
 
     pub async fn mark_thread_unread(&self, thread_id: &str, unread: bool) {
         let (_, uin, _, epoch) = self.snapshot_location();
-        let uin_owned = uin.clone();
+        if let Err(StoreError::Storage(err)) = self
+            .mark_thread_unread_for(&uin, epoch, thread_id, unread)
+            .await
+        {
+            crate::logger::log_error("core::store", &format!("mark_thread_unread join: {err}"));
+        }
+    }
+
+    pub(in crate::core::engine) async fn mark_thread_unread_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        thread_id: &str,
+        unread: bool,
+    ) -> Result<(), StoreError> {
+        let uin_owned = expected_uin.to_string();
         let in_memory = self.is_in_memory();
         let tid = thread_id.to_string();
-        let res = self
-            .run_epoch_guarded(&uin, epoch, move |paths, _db_path, pool, tracker| {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |paths, _db_path, pool, tracker| {
                 log_store_err(
                     "mark_thread_unread",
                     pool.write(|store| store.set_thread_marked_unread(&tid, unread)),
@@ -660,11 +678,9 @@ impl StoreHandle {
                     tracker.invalidate_thread(&tid);
                 }
                 Ok(())
-            })
-            .await;
-        if let Err(StoreError::Storage(err)) = res {
-            crate::logger::log_error("core::store", &format!("mark_thread_unread join: {err}"));
-        }
+            },
+        )
+        .await
     }
 
     pub(in crate::core::engine) async fn apply_thread_presentation_patches_for(
@@ -1106,6 +1122,35 @@ impl StoreHandle {
                 );
                 if !in_memory {
                     tracker.save_full_if_changed(&paths, &uin_owned, expected_epoch, &threads);
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// Merges resolved metadata for a partial thread subset without truncating cached threads.
+    pub(in crate::core::engine) async fn persist_resolved_names_subset_for(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        threads: Vec<Thread>,
+    ) -> Result<(), StoreError> {
+        if threads.is_empty() {
+            return Ok(());
+        }
+        let in_memory = self.is_in_memory();
+        let uin_owned = uin.to_string();
+        self.run_epoch_guarded(
+            uin,
+            expected_epoch,
+            move |paths, _db_path, pool, tracker| {
+                log_store_err(
+                    "persist_resolved_thread_names_in_store",
+                    pool.write(|store| persist_resolved_thread_names_in_store(store, &threads)),
+                );
+                if !in_memory {
+                    tracker.merge_if_changed(&paths, &uin_owned, expected_epoch, &threads);
                 }
                 Ok(())
             },
@@ -1618,6 +1663,106 @@ impl StoreHandle {
             })
             .await,
         );
+    }
+
+    pub(in crate::core::engine) async fn enqueue_outbox_mutation_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        mutation: PendingMutation,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.enqueue_outbox_mutation(&mutation))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn list_outbox_mutations_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+    ) -> Result<Vec<PendingMutation>, StoreError> {
+        if !self.matches_account_epoch(expected_uin, expected_epoch) {
+            return Err(StoreError::StaleEpoch);
+        }
+        let db_path = self.db_path_for_uin(expected_uin);
+        let pool = self.pool_for(&db_path);
+        let handle = self.clone();
+        let uin_owned = expected_uin.to_string();
+        tokio::task::spawn_blocking(move || {
+            if !handle.matches_account_epoch(&uin_owned, expected_epoch) {
+                return Err(StoreError::StaleEpoch);
+            }
+            pool.read(|store| store.list_outbox_mutations(DEFAULT_OUTBOX_LIST_LIMIT))
+                .map_err(StoreError::Storage)
+        })
+        .await
+        .map_err(|err| StoreError::Storage(anyhow::anyhow!(err)))?
+    }
+
+    pub(in crate::core::engine) async fn delete_outbox_mutation_if_older_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entity_id: String,
+        op: OutboxOp,
+        max_client_ts_ms: i64,
+    ) -> Result<bool, StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| {
+                    store.delete_outbox_mutation_if_older_or_eq(&entity_id, op, max_client_ts_ms)
+                })
+                .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn prune_stale_outbox_mutations_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        server_ts_by_key: Vec<(String, OutboxOp, i64)>,
+    ) -> Result<usize, StoreError> {
+        if server_ts_by_key.is_empty() {
+            return Ok(0);
+        }
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.prune_stale_outbox_mutations(&server_ts_by_key))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
+    }
+
+    pub(in crate::core::engine) async fn record_outbox_attempt_error_for(
+        &self,
+        expected_uin: &str,
+        expected_epoch: u64,
+        entity_id: String,
+        op: OutboxOp,
+        error_msg: String,
+    ) -> Result<(), StoreError> {
+        self.run_epoch_guarded(
+            expected_uin,
+            expected_epoch,
+            move |_paths, _db, pool, _tr| {
+                pool.write(|store| store.record_outbox_attempt_error(&entity_id, op, &error_msg))
+                    .map_err(StoreError::Storage)
+            },
+        )
+        .await
     }
 }
 

@@ -17,12 +17,18 @@ use alolite_core::core::ipc::{
     DevDiagnosticsSnapshot, ImportSummaryDto, PinnedPackMeta,
 };
 use alolite_core::core::settings::AppSettings;
+use alolite_core::protocol::business::{
+    ServerAutoReplyDraft, ServerAutoReplyRule, ServerAutoReplyScope, ServerAutoReplySnapshot,
+};
 use alolite_core::protocol::messaging::gifs::{GifCategory, GifItem};
 use alolite_core::protocol::messaging::links::{
     LinkMetadata, UrlSafetyCheckResult, UrlSafetyVerdict,
 };
 use alolite_core::protocol::messaging::model::{
     DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
+};
+use alolite_core::protocol::messaging::polls::{
+    CreatePollRequest, PollDetail, PollOption, PollRealtimeUpdate, PollUpdateAction,
 };
 use alolite_core::protocol::messaging::reactions::{
     ReactionEvent, ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
@@ -188,12 +194,21 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AudioDeviceInfo>()
         .register::<AudioDeviceList>()
         .register::<alolite_core::core::AutoReplyRule>()
+        .register::<ServerAutoReplyScope>()
+        .register::<ServerAutoReplyRule>()
+        .register::<ServerAutoReplyDraft>()
+        .register::<ServerAutoReplySnapshot>()
         .register::<UrlSafetyVerdict>()
         .register::<UrlSafetyCheckResult>()
         .register::<AccountPrivacySettings>()
         .register::<AccountPrivacyPatch>()
         .register::<TwoFactorUpdateOutcome>()
-        .register::<MessageDeleteTarget>();
+        .register::<MessageDeleteTarget>()
+        .register::<CreatePollRequest>()
+        .register::<PollOption>()
+        .register::<PollDetail>()
+        .register::<PollUpdateAction>()
+        .register::<PollRealtimeUpdate>();
 
     let types = specta_serde::Format
         .map_types(&types)

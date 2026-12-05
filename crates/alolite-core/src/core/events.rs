@@ -7,7 +7,8 @@ use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::auth::QrLogin;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, GifCategory, GifItem, LinkMetadata, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, ConversationLabelsSnapshot, GifCategory, GifItem, LinkMetadata, PollDetail,
+    PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::native_notifications::{AuthorizationStatus, NotificationError};
@@ -181,6 +182,12 @@ pub enum CoreEvent {
         name: String,
         items: Vec<StickerItem>,
     },
+    StickerDetailLoaded {
+        item: StickerItem,
+    },
+    StickerDetailFailed {
+        sticker_id: u64,
+    },
     StickerSearchResults {
         keyword: String,
         items: Vec<StickerItem>,
@@ -227,6 +234,8 @@ pub enum CoreEvent {
     },
     FriendRequestsLoaded(Vec<IncomingFriendRequest>),
     ContactAliasesSynced(HashMap<String, String>),
+    ConversationLabelsSynced(ConversationLabelsSnapshot),
+    ServerAutoReplyRulesSynced(crate::protocol::business::ServerAutoReplySnapshot),
     QuoteSent {
         client_message_id: String,
         thread_id: String,
@@ -341,6 +350,29 @@ pub enum CoreEvent {
         speaker_level: u8,
         mic_gain_pct: u8,
         speaker_gain_pct: u8,
+    },
+    PollCreated {
+        poll: PollDetail,
+    },
+    PollDetailLoaded {
+        poll: PollDetail,
+    },
+    PollUpdated {
+        poll: PollDetail,
+    },
+    PollRealtimeUpdated {
+        update: PollRealtimeUpdate,
+    },
+    PollLocked {
+        poll_id: i64,
+    },
+    PollShared {
+        poll_id: i64,
+    },
+    PollActionFailed {
+        action: String,
+        poll_id: Option<i64>,
+        error: String,
     },
 }
 

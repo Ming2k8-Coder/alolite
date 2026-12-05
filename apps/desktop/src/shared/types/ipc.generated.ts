@@ -178,8 +178,22 @@ export type ChatMessage = {
 	link_src?: string | null,
 	call_outcome?: CallOutcome | null,
 	call_duration_secs?: number | null,
+	poll_id?: number | null,
 	history_source?: Value | null,
 	resolved_mention_uids?: { [key in string]: string },
+};
+
+export type ConversationLabel = {
+	id: number,
+	text: string,
+	emoji: string,
+	color: string,
+	conversations: string[],
+};
+
+export type ConversationLabelsSnapshot = {
+	labels: ConversationLabel[],
+	version: number,
 };
 
 export type CoreBootstrapSnapshot = {
@@ -191,6 +205,7 @@ export type CoreBootstrapSnapshot = {
 	avatar: string | null,
 	threads: Thread[],
 	contact_aliases: { [key in string]: string },
+	conversation_labels: ConversationLabelsSnapshot,
 	settings: AppSettings,
 	saved_accounts: AccountProfile[],
 	popular_stickers: StickerItem[],
@@ -281,6 +296,8 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "FetchStickerStore" } | { type: "FetchOwnedStickerPacks" } | { type: "FetchStickerPack"; payload: {
 	cate_id: number,
 	name: string,
+} } | { type: "FetchStickerDetail"; payload: {
+	sticker_id: number,
 } } | { type: "SearchStickers"; payload: {
 	keyword: string,
 } } | { type: "SuggestComposerStickers"; payload: {
@@ -349,6 +366,17 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "GetFriendRequests" } | { type: "SetContactAlias"; payload: {
 	friend_id: string,
 	alias: string,
+} } | { type: "SyncConversationLabels" } | { type: "SetThreadLabel"; payload: {
+	thread_id: string,
+	is_group: boolean,
+	label_id: number | null,
+} } | { type: "SaveLabelDefinition"; payload: {
+	id: number | null,
+	text: string,
+	emoji: string,
+	color: string,
+} } | { type: "DeleteLabelDefinition"; payload: {
+	id: number,
 } } | { type: "DismissRecommendation"; payload: {
 	user_id: string,
 } } | { type: "DownloadFile"; payload: {
@@ -364,6 +392,13 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	expected_sha256: string | null,
 } } | { type: "SaveAutoreplyRules"; payload: {
 	rules: AutoReplyRule[],
+} } | { type: "SyncServerAutoReplyRules" } | { type: "CreateServerAutoReplyRule"; payload: {
+	draft: ServerAutoReplyDraft,
+} } | { type: "UpdateServerAutoReplyRule"; payload: {
+	id: number,
+	draft: ServerAutoReplyDraft,
+} } | { type: "DeleteServerAutoReplyRule"; payload: {
+	id: number,
 } } | { type: "StartCall"; payload: {
 	peer_id: string,
 	peer_name: string | null,
@@ -394,6 +429,21 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	is_group: boolean,
 	msg: ChatMessage,
 	target: MessageDeleteTarget,
+} } | { type: "CreatePoll"; payload: {
+	request: CreatePollRequest,
+} } | { type: "GetPollDetail"; payload: {
+	poll_id: number,
+} } | { type: "VotePoll"; payload: {
+	poll_id: number,
+	option_ids: number[],
+} } | { type: "AddPollOption"; payload: {
+	poll_id: number,
+	new_options: string[],
+	voted_option_ids?: number[],
+} } | { type: "SharePoll"; payload: {
+	poll_id: number,
+} } | { type: "LockPoll"; payload: {
+	poll_id: number,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
@@ -461,6 +511,10 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	cate_id: number,
 	name: string,
 	items: StickerItem[],
+} } | { type: "StickerDetailLoaded"; payload: {
+	item: StickerItem,
+} } | { type: "StickerDetailFailed"; payload: {
+	sticker_id: number,
 } } | { type: "StickerSearchResults"; payload: {
 	keyword: string,
 	items: StickerItem[],
@@ -502,6 +556,10 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	online: [boolean, string] | null,
 } } | { type: "FriendRequestsLoaded"; payload: IncomingFriendRequest[] } | { type: "ContactAliasesSynced"; payload: {
 	aliases: { [key in string]: string },
+} } | { type: "ConversationLabelsSynced"; payload: {
+	snapshot: ConversationLabelsSnapshot,
+} } | { type: "ServerAutoReplyRulesSynced"; payload: {
+	snapshot: ServerAutoReplySnapshot,
 } } | { type: "QuoteSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
@@ -618,7 +676,35 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	speaker_level: number,
 	mic_gain_pct: number,
 	speaker_gain_pct: number,
+} } | { type: "PollCreated"; payload: {
+	poll: PollDetail,
+} } | { type: "PollDetailLoaded"; payload: {
+	poll: PollDetail,
+} } | { type: "PollUpdated"; payload: {
+	poll: PollDetail,
+} } | { type: "PollRealtimeUpdated"; payload: {
+	update: PollRealtimeUpdate,
+} } | { type: "PollLocked"; payload: {
+	poll_id: number,
+} } | { type: "PollShared"; payload: {
+	poll_id: number,
+} } | { type: "PollActionFailed"; payload: {
+	action: string,
+	poll_id: number | null,
+	error: string,
 } };
+
+export type CreatePollRequest = {
+	group_id: string,
+	question: string,
+	options: string[],
+	allow_multi_choices?: boolean,
+	allow_add_new_option?: boolean,
+	is_anonymous?: boolean,
+	is_hide_vote_preview?: boolean,
+	expired_time?: number,
+	pin_to_board?: boolean,
+};
 
 export type DeliveryState = "Unknown" | "Pending" | "ServerAccepted" | "Delivered" | "Read" | "Failed" | "DeliveryUnknown";
 
@@ -695,7 +781,7 @@ export type LogEntry = {
 
 export type MessageDeleteTarget = "ForMe" | "GroupAdmin";
 
-export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "unknown";
+export type MessageKind = "text" | "photo" | "video" | "voice" | "sticker" | "file" | "link" | "location" | "contact" | "gif" | "recall" | "system" | "action" | "web_content" | "delete" | "call" | "poll" | "unknown";
 
 export type MuteControlEvent = {
 	thread_id: string,
@@ -729,6 +815,41 @@ export type PinnedPackMeta = {
 	name: string,
 	items: StickerItem[],
 };
+
+export type PollDetail = {
+	poll_id: number,
+	group_id: string,
+	creator: string,
+	question: string,
+	options: PollOption[],
+	allow_multi_choices: boolean,
+	allow_add_new_option: boolean,
+	is_anonymous: boolean,
+	is_hide_vote_preview: boolean,
+	is_closed: boolean,
+	poll_type: number,
+	created_time: number,
+	expired_time: number,
+	total_votes: number,
+};
+
+export type PollOption = {
+	option_id: number,
+	content: string,
+	votes: number,
+	voted: boolean,
+	voters: string[],
+};
+
+export type PollRealtimeUpdate = {
+	poll_id: number,
+	group_id: string,
+	question: string | null,
+	action: PollUpdateAction,
+	detail: PollDetail | null,
+};
+
+export type PollUpdateAction = "created" | "voted" | "option_added" | "ended" | "updated";
 
 export type ReactionEvent = {
 	message_id?: string,
@@ -777,6 +898,37 @@ export type ScanFinding = {
 	suggestion: string,
 };
 
+export type ServerAutoReplyDraft = {
+	enable: boolean,
+	content: string,
+	start_time: number,
+	end_time: number,
+	recurrence?: string[],
+	scope?: ServerAutoReplyScope,
+	uids?: string[],
+};
+
+export type ServerAutoReplyRule = {
+	id: number,
+	enable: boolean,
+	content: string,
+	start_time: number,
+	end_time: number,
+	recurrence: string[],
+	scope: ServerAutoReplyScope,
+	uids: string[],
+	weight: number,
+	created_time: number,
+	modified_time: number,
+};
+
+export type ServerAutoReplyScope = "everyone" | "strangers" | "specific_friends" | "except_friends" | { other: number };
+
+export type ServerAutoReplySnapshot = {
+	rules: ServerAutoReplyRule[],
+	version: number,
+};
+
 export type SidebarMember = {
 	id: string,
 	name: string,
@@ -805,6 +957,12 @@ export type StickerItem = {
 	cate_id: number,
 	sticker_type: number,
 	label: string,
+	sprite_url?: string | null,
+	thumb_url?: string | null,
+	total_frames?: number,
+	duration_ms?: number,
+	fkey?: number,
+	ext?: number,
 };
 
 export type StickerPackInfo = {
