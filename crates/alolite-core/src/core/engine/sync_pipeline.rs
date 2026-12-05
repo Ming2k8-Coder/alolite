@@ -144,6 +144,7 @@ pub(super) enum PollTickOutcome {
 pub(super) struct WsIngestOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) mute_events: Vec<MuteControlEvent>,
+    pub(super) mute_control_timestamps_ms: HashMap<String, i64>,
     pub(super) hidden_chat_events: Vec<HiddenChatControlEvent>,
     pub(super) pinned_events: Vec<PinnedControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
@@ -156,6 +157,7 @@ pub(super) struct RefreshOutcome {
     pub(super) threads: Vec<Thread>,
     pub(super) errors: Vec<String>,
     pub(super) mutes: Option<HashMap<String, i64>>,
+    pub(super) mute_snapshot: Option<MuteSnapshot>,
     pub(super) pinned: Option<Vec<PinnedThreadRef>>,
     pub(super) aliases: Option<HashMap<String, String>>,
     pub(super) mute_events: Vec<MuteControlEvent>,
@@ -450,6 +452,7 @@ impl MessageSyncPipeline {
             return WsIngestOutcome {
                 threads: Vec::new(),
                 mute_events: Vec::new(),
+                mute_control_timestamps_ms: HashMap::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
@@ -486,6 +489,7 @@ impl MessageSyncPipeline {
                         return WsIngestOutcome {
                             threads: Vec::new(),
                             mute_events: Vec::new(),
+                            mute_control_timestamps_ms: HashMap::new(),
                             hidden_chat_events: Vec::new(),
                             pinned_events: Vec::new(),
                             sync_controls: Vec::new(),
@@ -514,6 +518,7 @@ impl MessageSyncPipeline {
                 return WsIngestOutcome {
                     threads: Vec::new(),
                     mute_events: Vec::new(),
+                    mute_control_timestamps_ms: HashMap::new(),
                     hidden_chat_events: Vec::new(),
                     pinned_events: Vec::new(),
                     sync_controls: Vec::new(),
@@ -534,6 +539,7 @@ impl MessageSyncPipeline {
             return WsIngestOutcome {
                 threads: Vec::new(),
                 mute_events: Vec::new(),
+                mute_control_timestamps_ms: HashMap::new(),
                 hidden_chat_events: Vec::new(),
                 pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
@@ -543,9 +549,12 @@ impl MessageSyncPipeline {
             };
         }
 
+        let mute_control_timestamps_ms =
+            crate::protocol::messaging::unread::extract_mute_control_timestamps_ms(&ev.payload);
         WsIngestOutcome {
             threads: temp_threads,
             mute_events: batch.mute_events,
+            mute_control_timestamps_ms,
             hidden_chat_events: batch.hidden_chat_events,
             pinned_events: batch.pinned_events,
             sync_controls: batch.sync_controls,
@@ -576,6 +585,7 @@ impl MessageSyncPipeline {
                 threads: Vec::new(),
                 errors: Vec::new(),
                 mutes: None,
+                mute_snapshot: None,
                 pinned: None,
                 aliases: None,
                 mute_events: Vec::new(),
@@ -646,6 +656,7 @@ impl MessageSyncPipeline {
                         threads: Vec::new(),
                         errors,
                         mutes: None,
+                        mute_snapshot: None,
                         pinned: None,
                         aliases: None,
                         mute_events: Vec::new(),
@@ -769,12 +780,13 @@ impl MessageSyncPipeline {
             }
         };
 
-        let mutes = match transport.get_mute_snapshot(now_unix).await {
+        let (mutes, mute_snapshot) = match transport.get_mute_snapshot(now_unix).await {
             Ok(mute_snap) => {
                 mute_snap.merge_into(&mut list);
-                mute_snap.authoritative.then_some(mute_snap.mutes)
+                let mutes = mute_snap.authoritative.then(|| mute_snap.mutes.clone());
+                (mutes, Some(mute_snap))
             }
-            Err(_) => None,
+            Err(_) => (None, None),
         };
         let pinned = match transport.get_pinned_refs().await {
             Ok(pinned_refs) => {
@@ -817,6 +829,7 @@ impl MessageSyncPipeline {
                     threads: Vec::new(),
                     errors,
                     mutes: None,
+                    mute_snapshot: None,
                     pinned: None,
                     aliases: None,
                     mute_events: Vec::new(),
@@ -836,6 +849,7 @@ impl MessageSyncPipeline {
             threads: list,
             errors,
             mutes,
+            mute_snapshot,
             pinned,
             aliases,
             mute_events,
