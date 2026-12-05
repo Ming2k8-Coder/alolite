@@ -1162,6 +1162,16 @@ impl CoreEngine {
             self.sync_contact_aliases_from_server(s, expected_uin, expected_epoch, 4)
                 .await;
         }
+        if effects.sync_labels_from_server {
+            if !self
+                .store
+                .matches_account_epoch(expected_uin, expected_epoch)
+            {
+                return false;
+            }
+            self.sync_conversation_labels_for_session(s, expected_uin, expected_epoch)
+                .await;
+        }
         self.store
             .matches_account_epoch(expected_uin, expected_epoch)
     }

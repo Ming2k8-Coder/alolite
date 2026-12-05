@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { Check, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
-import { deleteLabelDefinition, formatIpcError, saveLabelDefinition } from "@/shared/commands";
+import {
+  deleteLabelDefinition,
+  formatIpcError,
+  saveLabelDefinition,
+  syncConversationLabels,
+} from "@/shared/commands";
 import { DEFAULT_LABEL_COLOR, getLabelBadgeForeground } from "@/shared/domain/threads";
 import type { ConversationLabel } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
@@ -45,7 +50,11 @@ export function LabelManagerDialog({ open, onOpenChange, labels }: LabelManagerD
       setNameInput("");
       setColorInput(LABEL_COLOR_PRESETS[0]);
       setBusy(false);
+      return;
     }
+    void syncConversationLabels().catch(() => {
+      // Best-effort refresh on dialog open so labels edited on other devices appear immediately.
+    });
   }, [open]);
 
   const startEdit = (label: ConversationLabel) => {

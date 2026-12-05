@@ -270,6 +270,10 @@ export function verifyHiddenChatPin(pin: string): Promise<void> {
   return getIpcClient().verifyHiddenChatPin(pin);
 }
 
+export function syncConversationLabels(): Promise<void> {
+  return getIpcClient().syncConversationLabels();
+}
+
 export function setThreadLabel(
   threadId: string,
   isGroup: boolean,

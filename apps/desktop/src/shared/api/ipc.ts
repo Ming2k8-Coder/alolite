@@ -362,6 +362,7 @@ export const ipc = {
       type: "SetContactAlias",
       payload: { friend_id: friendId, alias },
     }),
+  syncConversationLabels: () => dispatchStrict({ type: "SyncConversationLabels" }),
   setThreadLabel: (threadId: string, isGroup: boolean, labelId: number | null) =>
     dispatchStrict({
       type: "SetThreadLabel",

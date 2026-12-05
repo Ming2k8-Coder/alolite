@@ -137,6 +137,7 @@ pub(super) enum PollTickOutcome {
         sync_controls: Vec<MobileSyncControlEvent>,
         has_reset: bool,
         has_alias_sync: bool,
+        has_label_sync: bool,
     },
 }
 
@@ -147,6 +148,7 @@ pub(super) struct WsIngestOutcome {
     pub(super) pinned_events: Vec<PinnedControlEvent>,
     pub(super) sync_controls: Vec<MobileSyncControlEvent>,
     pub(super) has_alias_sync: bool,
+    pub(super) has_label_sync: bool,
     pub(super) stale_epoch: bool,
 }
 
@@ -322,6 +324,7 @@ impl MessageSyncPipeline {
         let mut poll_err: Option<anyhow::Error> = None;
         let mut saw_reset = false;
         let mut has_alias_sync = false;
+        let mut has_label_sync = false;
         let mut sync_controls = Vec::new();
         let mut mute_events = Vec::new();
         let mut hidden_chat_events = Vec::new();
@@ -353,6 +356,7 @@ impl MessageSyncPipeline {
                             );
                         }
                         has_alias_sync |= batch.has_alias_sync;
+                        has_label_sync |= batch.has_label_sync;
                         sync_controls.extend(batch.sync_controls);
                         mute_events.extend(batch.mute_events);
                         hidden_chat_events.extend(batch.hidden_chat_events);
@@ -422,6 +426,7 @@ impl MessageSyncPipeline {
                     sync_controls,
                     has_reset: saw_reset,
                     has_alias_sync,
+                    has_label_sync,
                 }
             }
         }
@@ -449,6 +454,7 @@ impl MessageSyncPipeline {
                 pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
                 has_alias_sync: false,
+                has_label_sync: false,
                 stale_epoch: true,
             };
         }
@@ -484,6 +490,7 @@ impl MessageSyncPipeline {
                             pinned_events: Vec::new(),
                             sync_controls: Vec::new(),
                             has_alias_sync: false,
+                            has_label_sync: false,
                             stale_epoch: true,
                         };
                     }
@@ -511,6 +518,7 @@ impl MessageSyncPipeline {
                     pinned_events: Vec::new(),
                     sync_controls: Vec::new(),
                     has_alias_sync: false,
+                    has_label_sync: false,
                     stale_epoch: true,
                 };
             }
@@ -530,6 +538,7 @@ impl MessageSyncPipeline {
                 pinned_events: Vec::new(),
                 sync_controls: Vec::new(),
                 has_alias_sync: false,
+                has_label_sync: false,
                 stale_epoch: true,
             };
         }
@@ -541,6 +550,7 @@ impl MessageSyncPipeline {
             pinned_events: batch.pinned_events,
             sync_controls: batch.sync_controls,
             has_alias_sync: batch.has_alias_sync,
+            has_label_sync: batch.has_label_sync,
             stale_epoch: false,
         }
     }

@@ -470,6 +470,7 @@ impl CoreEngine {
                     expected_epoch,
                     super::threads::prefs::SyncControlEffects {
                         sync_aliases_from_server: outcome.has_alias_sync,
+                        sync_labels_from_server: outcome.has_label_sync,
                         pinned_events: outcome.pinned_events,
                         hidden_chat_events: outcome.hidden_chat_events,
                         mute_events: outcome.mute_events,

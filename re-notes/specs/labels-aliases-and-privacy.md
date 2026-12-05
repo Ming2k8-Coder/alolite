@@ -15,6 +15,7 @@ Evidence tags: **[O]** Observed from Zalo PC `26.11.20` protocol handlers, **[V]
 | `12160`    | `POST` | `/api/convlabel/update` | `{"labelData": <payload>, "version": <int>, "imei": "<imei>"}` |
 
 - `version` acts as an optimistic concurrency token; clients send the full updated `labelData` snapshot along with their last known `version`.
+- Both `12161` and `12160` return a nested decrypted `{ error_code, error_message, data }` envelope inside the outer `data` field. When `version` is stale on `12160`, the outer envelope returns `error_code: 0` while the inner envelope returns `error_code: 230` (`"Outdated input"`); clients must re-fetch `12161` and retry.
 
 ---
 

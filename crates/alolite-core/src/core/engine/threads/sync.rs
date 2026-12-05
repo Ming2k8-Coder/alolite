@@ -256,6 +256,7 @@ impl CoreEngine {
                             sync_controls,
                             has_reset,
                             has_alias_sync,
+                            has_label_sync,
                         } => {
                             if !self
                                 .apply_sync_control_effects(
@@ -266,6 +267,7 @@ impl CoreEngine {
                                         sync_hidden_snapshot: has_reset,
                                         sync_pinned_snapshot: has_reset,
                                         sync_aliases_from_server: has_alias_sync,
+                                        sync_labels_from_server: has_label_sync || has_reset,
                                         pinned_events,
                                         hidden_chat_events,
                                         mute_events,
