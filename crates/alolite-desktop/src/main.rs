@@ -27,8 +27,7 @@ const WINDOW_STATE_FLAGS: StateFlags = StateFlags::SIZE
     .union(StateFlags::POSITION)
     .union(StateFlags::MAXIMIZED);
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let start_hidden = parse_start_hidden_flag(&args);
     let profile_name = parse_profile_arg(&args);
@@ -75,7 +74,12 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let session = Session::new(paths, dump, dump_raw)?;
-    let rt_handle = tokio::runtime::Handle::current();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let rt_handle = rt.handle().clone();
+    tauri::async_runtime::set(rt_handle.clone());
     let rt_handle_for_setup = rt_handle.clone();
 
     let mut builder = tauri::Builder::default();
@@ -119,9 +123,9 @@ async fn main() -> anyhow::Result<()> {
                 tray: tray.clone(),
                 notifications: Arc::clone(&notifications),
             });
-            let engine = CoreEngine::builder(session).sink(sink).build();
-            let ipc_server = {
+            let (engine, ipc_server) = {
                 let _rt_guard = rt_handle_for_setup.enter();
+                let engine = CoreEngine::builder(session).sink(sink).build();
                 match alolite_core::mcp::LocalIpcServer::try_bind(
                     engine.paths(),
                     Arc::clone(&engine),
@@ -143,7 +147,8 @@ async fn main() -> anyhow::Result<()> {
                         );
                         None
                     }
-                }
+                };
+                (engine, ipc_server)
             };
             // Scope the Tauri asset protocol strictly (non-recursively) to the active profile's
             // rendered PNG directory; `media-src` CSP intentionally omits `asset:` because Linux
