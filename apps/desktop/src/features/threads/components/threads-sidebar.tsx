@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   BellOff,
+  Check,
   CheckCheck,
   Eye,
   EyeOff,
@@ -18,6 +19,7 @@ import {
   Search,
   SlidersHorizontal,
   SquarePen,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import type { Thread } from "@/shared/types/ipc.generated";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
+import { LabelManagerDialog } from "./label-manager-dialog";
 import { Input } from "@/shared/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
@@ -34,6 +37,7 @@ import {
   lookupPhone,
   markThreadUnread,
   sendSeen,
+  setThreadLabel,
 } from "@/shared/commands";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
@@ -50,6 +54,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
 import { cn } from "cn";
@@ -61,6 +66,10 @@ import {
   resolveLastValidClientMessageId,
   isThreadMuted,
   isThreadPinned,
+  buildThreadLabelMap,
+  DEFAULT_LABEL_COLOR,
+  getLabelBadgeForeground,
+  resolveLabelThreadIds,
   resolveNewestSeenMessageId,
   sortThreads,
   threadMemberCount,
@@ -74,6 +83,9 @@ export function ThreadsSidebar() {
   const selectedThreadId = useChatStore((s) => s.selectedThreadId);
   const threadFilter = useChatStore((s) => s.threadFilter);
   const searchQuery = useChatStore((s) => s.searchQuery);
+  const conversationLabels = useChatStore((s) => s.conversationLabels);
+  const selectedLabelId = useChatStore((s) => s.selectedLabelId);
+  const setSelectedLabelId = useChatStore((s) => s.setSelectedLabelId);
   const settings = useSettingsStore((s) => s.settings);
   const selectThread = useChatStore((s) => s.selectThread);
   const setThreadFilter = useChatStore((s) => s.setThreadFilter);
@@ -86,6 +98,7 @@ export function ThreadsSidebar() {
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
+  const showToast = useUIStore((s) => s.showToast);
   const setPhoneLookupLoading = useContactsStore((s) => s.setPhoneLookupLoading);
   const setPhoneLookupError = useContactsStore((s) => s.setPhoneLookupError);
   const userOnlineMap = useContactsStore((s) => s.userOnlineMap);
@@ -96,6 +109,7 @@ export function ThreadsSidebar() {
   const [showHiddenThreads, setShowHiddenThreads] = useState(false);
   const [revealPinDialogOpen, setRevealPinDialogOpen] = useState(false);
   const [pinDialogThread, setPinDialogThread] = useState<Thread | null>(null);
+  const [labelManagerOpen, setLabelManagerOpen] = useState(false);
 
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
@@ -123,6 +137,16 @@ export function ThreadsSidebar() {
     [threads, settings],
   );
 
+  const labelThreadIds = useMemo(
+    () => resolveLabelThreadIds(conversationLabels, selectedLabelId),
+    [conversationLabels, selectedLabelId],
+  );
+
+  const threadLabelMap = useMemo(
+    () => buildThreadLabelMap(conversationLabels),
+    [conversationLabels],
+  );
+
   const visibleThreads = useMemo(
     () =>
       filterVisibleThreads(
@@ -132,8 +156,17 @@ export function ThreadsSidebar() {
         unreadOnly,
         searchQuery,
         showHiddenThreads,
+        labelThreadIds,
       ),
-    [orderedThreads, settings, threadFilter, unreadOnly, searchQuery, showHiddenThreads],
+    [
+      orderedThreads,
+      settings,
+      threadFilter,
+      unreadOnly,
+      searchQuery,
+      showHiddenThreads,
+      labelThreadIds,
+    ],
   );
 
   const getScrollElement = useCallback(() => listRef.current, []);
@@ -272,6 +305,10 @@ export function ThreadsSidebar() {
                 >
                   {showHiddenThreads ? "Thoát xem hội thoại ẩn" : "Hội thoại đã ẩn"}
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => setLabelManagerOpen(true)}>
+                  <Tag className="h-4 w-4" aria-hidden="true" /> Quản lý thẻ phân loại…
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
 
@@ -381,6 +418,44 @@ export function ThreadsSidebar() {
             </TabsTrigger>
           </TabsList>
         </Tabs>
+
+        {conversationLabels.length > 0 ? (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <Button
+              type="button"
+              variant={selectedLabelId === null ? "secondary" : "ghost"}
+              size="xs"
+              onClick={() => setSelectedLabelId(null)}
+              className="h-6 shrink-0 rounded-full px-2.5 text-[11px]"
+            >
+              Tất cả thẻ
+            </Button>
+            {conversationLabels.map((label) => {
+              const active = selectedLabelId === label.id;
+              return (
+                <Button
+                  key={label.id}
+                  type="button"
+                  variant={active ? "secondary" : "ghost"}
+                  size="xs"
+                  onClick={() => setSelectedLabelId(active ? null : label.id)}
+                  className={cn(
+                    "h-6 shrink-0 gap-1.5 rounded-full px-2.5 text-[11px]",
+                    active && "border border-border font-semibold",
+                  )}
+                >
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: label.color || DEFAULT_LABEL_COLOR }}
+                  />
+                  <span className="max-w-28 truncate">
+                    {label.emoji ? `${label.emoji} ${label.text}` : label.text}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+        ) : null}
       </header>
 
       <div ref={listRef} className="flex-1 overflow-y-auto py-1">
@@ -404,6 +479,7 @@ export function ThreadsSidebar() {
                 !isCloudThread(t) &&
                 showOnlineStatus &&
                 Boolean(userOnlineMap[t.id]?.[0]);
+              const threadLabel = threadLabelMap.get(t.id) ?? null;
 
               return (
                 <ContextMenu key={t.id}>
@@ -475,6 +551,20 @@ export function ThreadsSidebar() {
                               : t.preview || "Chưa có tin nhắn"}
                         </span>
                         <div className="inline-flex shrink-0 items-center gap-1">
+                          {threadLabel ? (
+                            <span
+                              className="inline-flex max-w-20 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] leading-none font-medium"
+                              style={{
+                                backgroundColor: threadLabel.color || DEFAULT_LABEL_COLOR,
+                                color: getLabelBadgeForeground(
+                                  threadLabel.color || DEFAULT_LABEL_COLOR,
+                                ),
+                              }}
+                              title={threadLabel.text}
+                            >
+                              <span className="truncate">{threadLabel.text}</span>
+                            </span>
+                          ) : null}
                           {pinned ? <Pin className="h-3 w-3 text-muted-foreground" /> : null}
                           {muted ? <BellOff className="h-3 w-3 text-muted-foreground" /> : null}
                           {unread > 0 ? (
@@ -538,6 +628,59 @@ export function ThreadsSidebar() {
                         </ContextMenuSubContent>
                       </ContextMenuSub>
                     )}
+                    <ContextMenuSub>
+                      <ContextMenuSubTrigger>
+                        <Tag className="h-4 w-4" aria-hidden="true" /> Phân loại
+                      </ContextMenuSubTrigger>
+                      <ContextMenuSubContent>
+                        {conversationLabels.map((label) => {
+                          const assigned = threadLabel?.id === label.id;
+                          return (
+                            <ContextMenuItem
+                              key={label.id}
+                              onClick={() => {
+                                void setThreadLabel(
+                                  t.id,
+                                  t.is_group,
+                                  assigned ? null : label.id,
+                                ).catch((err) =>
+                                  showToast(`Không thể gắn thẻ: ${formatIpcError(err)}`),
+                                );
+                              }}
+                            >
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: label.color || DEFAULT_LABEL_COLOR }}
+                              />
+                              <span className="flex-1 truncate">
+                                {label.emoji ? `${label.emoji} ${label.text}` : label.text}
+                              </span>
+                              {assigned ? (
+                                <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                              ) : null}
+                            </ContextMenuItem>
+                          );
+                        })}
+                        {threadLabel ? (
+                          <>
+                            <ContextMenuSeparator />
+                            <ContextMenuItem
+                              onClick={() => {
+                                void setThreadLabel(t.id, t.is_group, null).catch((err) =>
+                                  showToast(`Không thể bỏ thẻ: ${formatIpcError(err)}`),
+                                );
+                              }}
+                            >
+                              Bỏ phân loại
+                            </ContextMenuItem>
+                          </>
+                        ) : null}
+                        {conversationLabels.length > 0 ? <ContextMenuSeparator /> : null}
+                        <ContextMenuItem onClick={() => setLabelManagerOpen(true)}>
+                          Quản lý thẻ phân loại…
+                        </ContextMenuItem>
+                      </ContextMenuSubContent>
+                    </ContextMenuSub>
                     <ContextMenuItem onClick={() => toggleHide(t)}>
                       {isThreadHidden(t, settings) ? (
                         <>
@@ -569,6 +712,11 @@ export function ThreadsSidebar() {
           </div>
         )}
       </div>
+      <LabelManagerDialog
+        open={labelManagerOpen}
+        onOpenChange={setLabelManagerOpen}
+        labels={conversationLabels}
+      />
       <HiddenChatPinDialog
         mode={pinDialogMode}
         onOpenChange={(open) => {

@@ -190,6 +190,7 @@ impl CoreEngine {
         self.poll_paused_until.store(0, Ordering::Relaxed);
         self.set_known_threads(Vec::new());
         self.clear_contact_aliases();
+        self.clear_conversation_labels();
     }
 
     pub(super) fn capture_auth_rpc_probe(&self) -> (Session, AuthRpcGuard) {
@@ -887,6 +888,10 @@ impl CoreEngine {
                     _ = wait_cancelled(&mut account_rx) => {}
                     _ = engine_kw.prefetch_stickers_for_session(&s, &uin, bootstrap_epoch) => {}
                 }
+                tokio::select! {
+                    _ = wait_cancelled(&mut account_rx) => {}
+                    _ = engine_kw.sync_conversation_labels_for_session(&s, &uin, bootstrap_epoch) => {}
+                }
             });
         }
     }
@@ -1032,6 +1037,7 @@ impl CoreEngine {
                 *ps = saved_ps.unwrap_or_default();
             }
             self.set_known_threads_from_threads(&threads);
+            let sync_uin = uin.clone();
             self.emit(CoreEvent::AccountSwitched {
                 uin,
                 name,
@@ -1046,6 +1052,14 @@ impl CoreEngine {
                     tokio::select! {
                         _ = wait_cancelled(&mut account_rx) => {}
                         _ = engine.refresh_threads(false) => {}
+                    }
+                    tokio::select! {
+                        _ = wait_cancelled(&mut account_rx) => {}
+                        _ = engine.sync_conversation_labels_for_session(
+                            &snapshot,
+                            &sync_uin,
+                            switch_epoch,
+                        ) => {}
                     }
                 });
             }

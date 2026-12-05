@@ -362,6 +362,21 @@ export const ipc = {
       type: "SetContactAlias",
       payload: { friend_id: friendId, alias },
     }),
+  setThreadLabel: (threadId: string, isGroup: boolean, labelId: number | null) =>
+    dispatchStrict({
+      type: "SetThreadLabel",
+      payload: { thread_id: threadId, is_group: isGroup, label_id: labelId },
+    }),
+  saveLabelDefinition: (id: number | null, text: string, emoji: string, color: string) =>
+    dispatchStrict({
+      type: "SaveLabelDefinition",
+      payload: { id, text, emoji, color },
+    }),
+  deleteLabelDefinition: (id: number) =>
+    dispatchStrict({
+      type: "DeleteLabelDefinition",
+      payload: { id },
+    }),
   dismissRecommendation: (userId: string) =>
     dispatch({ type: "DismissRecommendation", payload: { user_id: userId } }),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),

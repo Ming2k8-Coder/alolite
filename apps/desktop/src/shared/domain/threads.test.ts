@@ -14,6 +14,10 @@ import {
   reconcileSentMessage,
   resolveNewestSeenMessageId,
   resolveThreadMuteState,
+  buildThreadLabelMap,
+  getLabelBadgeForeground,
+  resolveLabelThreadIds,
+  resolveThreadLabel,
   sortThreads,
 } from "./threads";
 
@@ -672,5 +676,39 @@ describe("threads hot-path equivalence", () => {
     };
 
     expect(resolveLastValidClientMessageId(t)).toBe("1796304718670");
+  });
+
+  it("resolves and filters conversation labels across direct and group IDs (#296)", () => {
+    const labels = [
+      {
+        id: 1,
+        text: "Khách hàng",
+        emoji: "💼",
+        color: "#2563eb",
+        conversations: ["u_1", "g_200"],
+      },
+    ];
+    const t1 = thread("u_1", 1000);
+    const t2 = thread("200", 900);
+    const t3 = thread("g200", 850);
+    const t4 = thread("u_3", 800);
+
+    expect(resolveThreadLabel("u_1", labels)?.text).toBe("Khách hàng");
+    expect(resolveThreadLabel("200", labels)?.id).toBe(1);
+    expect(resolveThreadLabel("g200", labels)?.id).toBe(1);
+    expect(resolveThreadLabel("group_200", labels)?.id).toBe(1);
+    expect(resolveThreadLabel("u_3", labels)).toBeNull();
+
+    const lookupMap = buildThreadLabelMap(labels);
+    expect(lookupMap.get("u_1")?.id).toBe(1);
+    expect(lookupMap.get("200")?.id).toBe(1);
+    expect(lookupMap.get("g200")?.id).toBe(1);
+
+    const ids = resolveLabelThreadIds(labels, 1);
+    const filtered = filterVisibleThreads([t1, t2, t3, t4], null, "all", false, "", false, ids);
+    expect(filtered.map((t) => t.id)).toEqual(["u_1", "200", "g200"]);
+
+    expect(getLabelBadgeForeground("#eab308")).toBe("#0f172a");
+    expect(getLabelBadgeForeground("#2563eb")).toBe("#ffffff");
   });
 });
