@@ -27,6 +27,9 @@ use alolite_core::protocol::messaging::links::{
 use alolite_core::protocol::messaging::model::{
     DeliveryState, MessageKind, OutgoingMention, UnreadPolicy, WireMessageRef,
 };
+use alolite_core::protocol::messaging::polls::{
+    CreatePollRequest, PollDetail, PollOption, PollRealtimeUpdate, PollUpdateAction,
+};
 use alolite_core::protocol::messaging::reactions::{
     ReactionEvent, ReactionSnapshotProvenance, ReactionSummary, ReactionVersion,
 };
@@ -200,7 +203,12 @@ pub fn generate_ipc_typescript() -> String {
         .register::<AccountPrivacySettings>()
         .register::<AccountPrivacyPatch>()
         .register::<TwoFactorUpdateOutcome>()
-        .register::<MessageDeleteTarget>();
+        .register::<MessageDeleteTarget>()
+        .register::<CreatePollRequest>()
+        .register::<PollOption>()
+        .register::<PollDetail>()
+        .register::<PollUpdateAction>()
+        .register::<PollRealtimeUpdate>();
 
     let types = specta_serde::Format
         .map_types(&types)
