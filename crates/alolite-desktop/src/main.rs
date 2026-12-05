@@ -126,7 +126,7 @@ fn main() -> anyhow::Result<()> {
             let (engine, ipc_server) = {
                 let _rt_guard = rt_handle_for_setup.enter();
                 let engine = CoreEngine::builder(session).sink(sink).build();
-                match alolite_core::mcp::LocalIpcServer::try_bind(
+                let ipc_server = match alolite_core::mcp::LocalIpcServer::try_bind(
                     engine.paths(),
                     Arc::clone(&engine),
                 ) {
