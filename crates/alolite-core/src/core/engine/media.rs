@@ -11,8 +11,8 @@ use crate::protocol::messaging::gifs::{
 };
 use crate::protocol::messaging::links::parse_link_metadata;
 use crate::protocol::messaging::stickers::{
-    fetch_owned_sticker_packs, fetch_sticker_pack_items, fetch_sticker_store_packs,
-    fetch_sticker_suggest_keyword_set, search_stickers_by_keyword,
+    fetch_owned_sticker_packs, fetch_sticker_detail, fetch_sticker_pack_items,
+    fetch_sticker_store_packs, fetch_sticker_suggest_keyword_set, search_stickers_by_keyword,
 };
 use crate::protocol::session::{Session, SessionError, SessionStatus};
 
@@ -540,6 +540,27 @@ impl CoreEngine {
                 self.emit(CoreEvent::StatusUpdate(format!(
                     "Không tải được bộ nhãn \"{name}\": {e}"
                 )));
+            }
+        }
+    }
+
+    pub async fn fetch_sticker_detail(&self, sticker_id: u64) {
+        if sticker_id == 0 {
+            return;
+        }
+        let (s, uin, epoch) = self.session_rpc_context();
+        match fetch_sticker_detail(&s, sticker_id).await {
+            Ok(item) => {
+                if !self.store.matches_account_epoch(&uin, epoch) {
+                    return;
+                }
+                self.emit(CoreEvent::StickerDetailLoaded { item });
+            }
+            Err(e) => {
+                crate::logger::log_error("core::fetch_sticker_detail", &e.to_string());
+                if self.store.matches_account_epoch(&uin, epoch) {
+                    self.emit(CoreEvent::StickerDetailFailed { sticker_id });
+                }
             }
         }
     }

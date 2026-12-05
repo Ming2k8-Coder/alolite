@@ -182,6 +182,12 @@ pub enum CoreEvent {
         name: String,
         items: Vec<StickerItem>,
     },
+    StickerDetailLoaded {
+        item: StickerItem,
+    },
+    StickerDetailFailed {
+        sticker_id: u64,
+    },
     StickerSearchResults {
         keyword: String,
         items: Vec<StickerItem>,
