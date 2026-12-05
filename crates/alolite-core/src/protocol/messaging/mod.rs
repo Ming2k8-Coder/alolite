@@ -17,5 +17,5 @@ pub use model::{
 pub use polling::{CloudMessagesPage, LastMsgsBatch, PollBatch, PollState};
 pub use send::MessageDeleteTarget;
 pub use stickers::{StickerItem, StickerPackInfo};
-pub use threads::{ChatMessage, Thread};
+pub use threads::{ChatMessage, ConversationLabel, ConversationLabelsSnapshot, Thread};
 pub use unread::MuteSnapshot;
