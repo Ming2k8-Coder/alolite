@@ -13,6 +13,7 @@ import {
   ChatBubbleTimestamp,
 } from "@/shared/ui/chat";
 import { cn } from "cn";
+import { isAntiPeekingActive } from "@/shared/domain/anti-peeking";
 import { useCallStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
 import { getGroupMemberRole, isCloudThread } from "@/shared/domain/threads";
 import { GroupRoleKeyBadge } from "@/shared/ui/group-role-badge";
@@ -203,6 +204,9 @@ export function MessageBubble({
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
   const startCall = useCallStore((s) => s.startCall);
   const canCallBack = !thread.is_group && !isCloudThread(thread);
+  const antiPeekingActive = useUIStore((s) =>
+    isAntiPeekingActive(s.antiPeekingBlur, s.antiPeekingAutoOnUnfocus, s.windowBlurred),
+  );
 
   const lastAlbumMsg = isAlbum ? (albumItems?.[albumItems.length - 1]?.msg ?? msg) : msg;
   const displayTime = lastAlbumMsg.time;
@@ -401,6 +405,8 @@ export function MessageBubble({
             isFlushRichCard && "border-border bg-card text-card-foreground",
             isRecalled && "italic opacity-70",
             isPreservedRecalled && "border border-dashed border-border/80 opacity-90",
+            antiPeekingActive &&
+              "blur-[6px] transition-[filter] duration-150 focus-within:blur-none hover:blur-none",
           )}
         >
           {!msg.is_outgoing &&
