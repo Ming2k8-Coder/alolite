@@ -31,12 +31,15 @@ import {
   summarizeSelection,
 } from "@/features/chat/utils/multi-select";
 import { MultiSelectBar } from "./multi-select-bar";
+import { formatTypingLabel } from "@/features/chat/utils/typing-indicator";
+import type { TypingEntry } from "@/stores/use-chat-store";
 import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
 import { useReactionJump } from "./use-reaction-jump";
 import { useSenderLookup } from "./use-sender-lookup";
 
 const EMPTY_MENTION_NAMES: readonly string[] = [];
+const EMPTY_TYPING_ENTRIES: readonly TypingEntry[] = [];
 
 export function ChatArea() {
   const thread: Thread | undefined = useChatStore((s) =>
@@ -52,6 +55,10 @@ export function ChatArea() {
   const selectionMode = useChatStore((s) => s.selectionMode);
   const selectedMsgKeys = useChatStore((s) => s.selectedMsgKeys);
   const clearSelectionMode = useChatStore((s) => s.clearSelectionMode);
+  const pruneExpiredTyping = useChatStore((s) => s.pruneExpiredTyping);
+  const typingEntries = useChatStore(
+    (s) => s.typingByThread[thread?.id ?? ""] ?? EMPTY_TYPING_ENTRIES,
+  );
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const setInChatSearchQuery = useUIStore((s) => s.setInChatSearchQuery);
@@ -70,6 +77,7 @@ export function ChatArea() {
 
   const { resolveSender, resolveReplySenderName } = useSenderLookup();
   const currentUserName = useAuthStore((s) => s.displayName);
+  const showTypingIndicator = useSettingsStore((s) => s.settings?.show_typing_indicator ?? true);
   const preserveRecalledMessages = useSettingsStore(
     (s) => s.settings?.preserve_recalled_messages ?? true,
   );
@@ -169,6 +177,31 @@ export function ChatArea() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectionMode, clearSelectionMode]);
+
+  useEffect(() => {
+    if (typingEntries.length === 0) return;
+    const now = Date.now();
+    let earliest = Number.POSITIVE_INFINITY;
+    for (const entry of typingEntries) {
+      if (entry.expiresAt < earliest) {
+        earliest = entry.expiresAt;
+      }
+    }
+    const delay = Math.max(0, earliest - now);
+    const timer = window.setTimeout(() => {
+      pruneExpiredTyping(Date.now());
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [typingEntries, pruneExpiredTyping]);
+
+  const typingLabel = useMemo(() => {
+    if (!thread || !showTypingIndicator || typingEntries.length === 0) return null;
+    return formatTypingLabel(typingEntries, thread.is_group, (senderId) => {
+      const member = thread.presentation.members.find((m) => m.id === senderId);
+      if (member?.name) return member.name;
+      return resolveReplySenderName(senderId);
+    });
+  }, [thread, showTypingIndicator, typingEntries, resolveReplySenderName]);
 
   const { primaryPollKeys, hiddenPollActivityKeys, pollActivitySummaryByKey, pollCountByPollId } =
     useMemo(() => buildPollTimelineProjection(visibleMessages, dayKey), [visibleMessages]);
@@ -373,6 +406,18 @@ export function ChatArea() {
           );
         })}
       </ChatMessageList>
+
+      {typingLabel ? (
+        <div className="flex items-center gap-2 px-4 py-1 text-xs text-muted-foreground select-none">
+          <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:0ms]" />
+            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:150ms]" />
+            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:300ms]" />
+          </span>
+          <span className="truncate">{typingLabel}</span>
+        </div>
+      ) : null}
+
 
       {selectionMode && selectionSummary ? (
         <MultiSelectBar
