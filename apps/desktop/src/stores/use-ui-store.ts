@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { getIpcClient } from "@/shared/api/ipc";
+import { loadAntiPeekingPrefs, saveAntiPeekingPrefs } from "@/shared/domain/anti-peeking";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
 import type {
   ImageViewerState,
@@ -14,6 +15,7 @@ import type {
 } from "./types";
 
 let toastSeq = 1;
+const initialAntiPeeking = loadAntiPeekingPrefs();
 
 export interface UIState {
   activeSection: NavSection;
@@ -41,6 +43,9 @@ export interface UIState {
   inChatSearchOpen: boolean;
   inChatSearchQuery: string;
   threadsSidebarOpen: boolean;
+  antiPeekingBlur: boolean;
+  antiPeekingAutoOnUnfocus: boolean;
+  windowBlurred: boolean;
 
   updateChecking: boolean;
   updateInfo: UpdateCheckResult | null;
@@ -79,6 +84,10 @@ export interface UIState {
   setInChatSearchQuery: (query: string) => void;
   setThreadsSidebarOpen: (open: boolean) => void;
   toggleThreadsSidebar: () => void;
+  setAntiPeekingBlur: (enabled: boolean) => void;
+  toggleAntiPeekingBlur: () => void;
+  setAntiPeekingAutoOnUnfocus: (enabled: boolean) => void;
+  setWindowBlurred: (blurred: boolean) => void;
 
   setUpdateChecking: (checking: boolean) => void;
   setUpdateCheckFinished: (
@@ -128,6 +137,9 @@ export const useUIStore = create<UIState>()(
     inChatSearchOpen: false,
     inChatSearchQuery: "",
     threadsSidebarOpen: true,
+    antiPeekingBlur: initialAntiPeeking.blurEnabled,
+    antiPeekingAutoOnUnfocus: initialAntiPeeking.autoOnUnfocus,
+    windowBlurred: false,
 
     updateChecking: false,
     updateInfo: null,
@@ -246,6 +258,38 @@ export const useUIStore = create<UIState>()(
     toggleThreadsSidebar: () =>
       set((state) => {
         state.threadsSidebarOpen = !state.threadsSidebarOpen;
+      }),
+
+    setAntiPeekingBlur: (enabled) =>
+      set((state) => {
+        state.antiPeekingBlur = enabled;
+        saveAntiPeekingPrefs({
+          blurEnabled: enabled,
+          autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
+        });
+      }),
+
+    toggleAntiPeekingBlur: () =>
+      set((state) => {
+        state.antiPeekingBlur = !state.antiPeekingBlur;
+        saveAntiPeekingPrefs({
+          blurEnabled: state.antiPeekingBlur,
+          autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
+        });
+      }),
+
+    setAntiPeekingAutoOnUnfocus: (enabled) =>
+      set((state) => {
+        state.antiPeekingAutoOnUnfocus = enabled;
+        saveAntiPeekingPrefs({
+          blurEnabled: state.antiPeekingBlur,
+          autoOnUnfocus: enabled,
+        });
+      }),
+
+    setWindowBlurred: (blurred) =>
+      set((state) => {
+        state.windowBlurred = blurred;
       }),
 
     setUpdateChecking: (checking) =>
