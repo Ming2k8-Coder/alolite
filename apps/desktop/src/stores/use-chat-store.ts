@@ -85,9 +85,21 @@ export interface ChatBootstrapPayload {
   phoneSyncRunning: boolean;
 }
 
+export interface ThreadSeenState {
+  msgId: string;
+  uids: string[];
+}
+
+export interface MemberDeliveryWatermark {
+  deliveredMsgId?: string;
+  seenMsgId?: string;
+}
+
 export interface ChatStoreState {
   threads: Thread[];
   typingByThread: Record<string, TypingEntry[]>;
+  seenByThread: Record<string, ThreadSeenState>;
+  memberDeliveryByThread: Record<string, Record<string, MemberDeliveryWatermark>>;
   threadSettings: ThreadPresentationSettings | null;
   threadsById: Record<string, Thread>;
   selectedThreadId: string | null;
@@ -157,7 +169,13 @@ export interface ChatStoreState {
 
   mergeThreadsUpdate: (updates: Thread[]) => void;
   reconcileSentMessageInThread: (threadId: string, msg: ChatMessage) => void;
-  updateMessageDelivery: (threadId: string, msgId: string, delivery: DeliveryState) => void;
+  updateMessageDelivery: (
+    threadId: string,
+    msgId: string,
+    delivery: DeliveryState,
+    seenUids?: readonly string[],
+    deliveredUids?: readonly string[],
+  ) => void;
   reactToMessage: (
     threadId: string,
     msgId: string | null | undefined,
@@ -243,6 +261,8 @@ export const useChatStore = create<ChatStoreState>()(
     selectedLabelId: null,
 
     typingByThread: {},
+    seenByThread: {},
+    memberDeliveryByThread: {},
     isSyncing: false,
     phoneSyncRunning: false,
     phoneSyncProgress: null,
@@ -258,6 +278,8 @@ export const useChatStore = create<ChatStoreState>()(
         threads: nextThreads,
         threadsById: buildThreadsIndex(nextThreads),
         typingByThread: {},
+        seenByThread: {},
+        memberDeliveryByThread: {},
         selectedThreadId: null,
         replyingTo: null,
         forwardMsg: null,
@@ -532,14 +554,33 @@ export const useChatStore = create<ChatStoreState>()(
       const currentSettings = state.threadSettings;
       const projectionCtx = currentSettings ? createThreadProjectionContext(currentSettings) : null;
       const updatedById = new Map<string, Thread>();
+      const groupByBareId = new Map<string, Thread>();
+      for (const t of state.threads) {
+        if (t.is_group) {
+          groupByBareId.set(t.id.replace(/^(?:group_|g)/, ""), t);
+        }
+      }
 
       for (const incoming of updates) {
         if (!incoming.id || incoming.id === "0") continue;
-        const existing = updatedById.get(incoming.id) ?? state.threadsById[incoming.id];
+        const bareGroupId = incoming.is_group ? incoming.id.replace(/^(?:group_|g)/, "") : null;
+        const existing =
+          updatedById.get(incoming.id) ??
+          state.threadsById[incoming.id] ??
+          (bareGroupId ? groupByBareId.get(bareGroupId) : undefined);
+        const canonicalId = existing?.id ?? incoming.id;
         let merged = existing
-          ? mergeThreadInto(existing, incoming, currentSettings?.preserve_recalled_messages ?? true)
+          ? mergeThreadInto(
+              existing,
+              { ...incoming, id: canonicalId },
+              currentSettings?.preserve_recalled_messages ?? true,
+            )
           : incoming;
+        const isWindowActivelyViewed =
+          typeof document === "undefined" ||
+          (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
         if (
+          isWindowActivelyViewed &&
           merged.id === state.selectedThreadId &&
           (merged.unread.unread_ids.length > 0 ||
             merged.unread.mention_ids.length > 0 ||
@@ -558,7 +599,7 @@ export const useChatStore = create<ChatStoreState>()(
         if (projectionCtx) {
           merged = projectThreadWithContext(merged, projectionCtx);
         }
-        updatedById.set(incoming.id, merged);
+        updatedById.set(canonicalId, merged);
       }
 
       if (updatedById.size === 0) return;
@@ -679,7 +720,7 @@ export const useChatStore = create<ChatStoreState>()(
         }
       }),
 
-    updateMessageDelivery: (threadId, msgId, delivery) => {
+    updateMessageDelivery: (threadId, msgId, delivery, seenUids = [], deliveredUids = []) => {
       if (!threadId || !msgId) return;
       set((state) => {
         const thread = state.threads.find((t) => t.id === threadId);
@@ -696,6 +737,49 @@ export const useChatStore = create<ChatStoreState>()(
           if (next !== m.delivery) {
             m.delivery = next;
             changed = true;
+          }
+        }
+        if (delivery === "Read" && seenUids.length > 0) {
+          const cur = state.seenByThread[threadId];
+          const cmp = cur ? compareNumericIds(msgId, cur.msgId) : 1;
+          if (!cur || (cmp !== null && cmp > 0)) {
+            state.seenByThread[threadId] = {
+              msgId,
+              uids: Array.from(new Set(seenUids.filter(Boolean))),
+            };
+          } else if (cur.msgId === msgId || cmp === 0) {
+            const merged = new Set(cur.uids);
+            for (const uid of seenUids) {
+              if (uid) merged.add(uid);
+            }
+            cur.uids = Array.from(merged);
+          }
+        }
+        if (advanceWatermark) {
+          const effectiveSeen =
+            delivery === "Read" && seenUids.length === 0 && !thread.is_group
+              ? [threadId]
+              : seenUids;
+          const effectiveDelivered =
+            deliveredUids.length === 0 && !thread.is_group ? [threadId] : deliveredUids;
+          if (effectiveSeen.length > 0 || effectiveDelivered.length > 0) {
+            const map = (state.memberDeliveryByThread[threadId] ??= {});
+            const advance = (curId: string | undefined, nextId: string): string => {
+              if (!curId) return nextId;
+              const cmp = compareNumericIds(nextId, curId);
+              return cmp !== null && cmp > 0 ? nextId : curId;
+            };
+            for (const uid of effectiveDelivered) {
+              if (!uid) continue;
+              const entry = (map[uid] ??= {});
+              entry.deliveredMsgId = advance(entry.deliveredMsgId, msgId);
+            }
+            for (const uid of effectiveSeen) {
+              if (!uid) continue;
+              const entry = (map[uid] ??= {});
+              entry.seenMsgId = advance(entry.seenMsgId, msgId);
+              entry.deliveredMsgId = advance(entry.deliveredMsgId, msgId);
+            }
           }
         }
         if (changed) {
@@ -970,6 +1054,8 @@ export const useChatStore = create<ChatStoreState>()(
       set({
         threads: [],
         typingByThread: {},
+        seenByThread: {},
+        memberDeliveryByThread: {},
         threadSettings: null,
         threadsById: {},
         selectedThreadId: null,

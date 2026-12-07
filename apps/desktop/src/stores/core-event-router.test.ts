@@ -922,12 +922,17 @@ describe("coreEventRouter + feature domain invariants", () => {
     expect(useContactsStore.getState().contactAliases).toEqual({});
   });
 
-  it("syncs markThreadReadLocal when ThreadsUpdated delivers unread items for the active thread", () => {
+  it("syncs markThreadReadLocal and sendSeen when ThreadsUpdated delivers unread items for the active thread", () => {
     const readCalls: string[] = [];
+    const seenCalls: { threadId: string; isGroup: boolean; lastMsgId: string }[] = [];
     setIpcClient({
       ...getIpcClient(),
       markThreadReadLocal: (threadId) => {
         readCalls.push(threadId);
+        return Promise.resolve();
+      },
+      sendSeen: (threadId, isGroup, lastMsgId) => {
+        seenCalls.push({ threadId, isGroup, lastMsgId });
         return Promise.resolve();
       },
     });
@@ -938,6 +943,30 @@ describe("coreEventRouter + feature domain invariants", () => {
       useChatStore.getState().selectThread("t_active");
 
       const incoming = makeThread("t_active", "Active", 1000);
+      incoming.messages = [
+        {
+          id: "101",
+          sender: "Peer",
+          text: "hi",
+          time: "09:40",
+          is_outgoing: false,
+          ts: 1000,
+          kind: "text",
+          wire_ref: { fields: {} },
+          unread_policy: { params_ext_present: false },
+          delivery: "Unknown",
+          reactions: [],
+          reaction_summaries: [],
+          reaction_snapshot: false,
+          reaction_authoritative_snapshot: false,
+          reaction_snapshot_provenance: {},
+          reaction_versions: {},
+          client_message_id: "",
+          is_pinned: false,
+          is_starred: false,
+          is_recalled: false,
+        },
+      ];
       incoming.unread = {
         last_seen_id: "100",
         unread_ids: ["101"],
@@ -950,6 +979,7 @@ describe("coreEventRouter + feature domain invariants", () => {
       };
       dispatchCoreEvent({ type: "ThreadsUpdated", payload: { threads: [incoming] } });
       expect(readCalls).toEqual(["t_active"]);
+      expect(seenCalls).toEqual([{ threadId: "t_active", isGroup: false, lastMsgId: "101" }]);
     } finally {
       resetIpcClient();
     }

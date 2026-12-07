@@ -136,12 +136,7 @@ impl CoreEngine {
 
         let first = list_quick_messages(s, request_version, None).await?;
         let resolved = match first {
-            QuickMessageListResult::NotModified { version, .. } => {
-                crate::logger::log_tag(
-                    "core::quick_messages",
-                    crate::logger::LogLevel::Info,
-                    &format!("sync not_modified version={version}"),
-                );
+            QuickMessageListResult::NotModified { .. } => {
                 return Ok(local);
             }
             QuickMessageListResult::FullSnapshot(snap) => snap,

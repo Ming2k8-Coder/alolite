@@ -1743,6 +1743,50 @@ impl StoreHandle {
         }
     }
 
+    pub async fn update_delivery_watermark(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        thread_id: String,
+        msg_id: String,
+        delivery: crate::protocol::messaging::model::DeliveryState,
+    ) {
+        if thread_id.is_empty()
+            || msg_id.is_empty()
+            || !matches!(
+                delivery,
+                crate::protocol::messaging::model::DeliveryState::Delivered
+                    | crate::protocol::messaging::model::DeliveryState::Read
+            )
+        {
+            return;
+        }
+        let tid_log = thread_id.clone();
+        let res = self
+            .run_epoch_guarded(
+                uin,
+                expected_epoch,
+                move |_paths, _db_path, pool, tracker| {
+                    let updated = pool.write(|store| {
+                        store.update_delivery_watermark(&thread_id, &msg_id, delivery)
+                    });
+                    match updated {
+                        Ok(true) => tracker.invalidate_thread(&thread_id),
+                        Ok(false) => {}
+                        Err(err) => log_store_err("update_delivery_watermark", Err::<bool, _>(err)),
+                    }
+                    Ok(())
+                },
+            )
+            .await;
+        if let Err(StoreError::Storage(err)) = res {
+            crate::logger::log_error(
+                "core::store",
+                &format!("update_delivery_watermark({tid_log}) join: {err}"),
+            );
+        }
+    }
+
     pub async fn mark_thread_seen(&self, thread_id: &str, last_msg_id: &str) {
         let (_, uin, _, epoch) = self.snapshot_location();
         let uin_owned = uin.clone();
@@ -1765,6 +1809,17 @@ impl StoreHandle {
         if let Err(StoreError::Storage(err)) = res {
             crate::logger::log_error("core::store", &format!("mark_thread_seen join: {err}"));
         }
+    }
+
+    pub async fn get_message_by_id(&self, msg_id: &str) -> Option<StoredMessage> {
+        let (_, uin, _, epoch) = self.snapshot_location();
+        let mid = msg_id.to_string();
+        self.run_epoch_guarded(&uin, epoch, move |_paths, _db_path, pool, _tracker| {
+            Ok(pool.read(|store| store.get_message_by_id(&mid))?)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     pub async fn persist_call_history(&self, thread_id: &str, msg: &ChatMessage) {

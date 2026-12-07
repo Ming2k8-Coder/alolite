@@ -473,10 +473,21 @@ impl CoreEngine {
         for delivery_ev in
             crate::protocol::messaging::unread::parse_delivery_status_events(ev.cmd, data_node, uin)
         {
+            self.store
+                .update_delivery_watermark(
+                    uin,
+                    expected_epoch,
+                    delivery_ev.thread_id.clone(),
+                    delivery_ev.msg_id.clone(),
+                    delivery_ev.delivery,
+                )
+                .await;
             self.emit(CoreEvent::MessageDeliveryUpdated {
                 thread_id: delivery_ev.thread_id,
                 msg_id: delivery_ev.msg_id,
                 delivery: delivery_ev.delivery,
+                seen_uids: delivery_ev.seen_uids,
+                delivered_uids: delivery_ev.delivered_uids,
             });
         }
 
@@ -488,6 +499,9 @@ impl CoreEngine {
                 }
             }
         }
+
+        self.handle_group_ws_controls(uin, expected_epoch, data_node)
+            .await;
 
         let send2me_id = s_snap
             .login
@@ -551,8 +565,111 @@ impl CoreEngine {
                 };
                 self.emit(CoreEvent::ThreadsUpdated(outcome.threads));
                 if !ws_threads.is_empty() {
+                    if !s_snap.privacy.block_delivered() {
+                        let engine = Arc::clone(self);
+                        let sess_ack = s_snap.clone();
+                        let ack_targets: Vec<(String, bool, String)> = ws_threads
+                            .iter()
+                            .filter_map(|t| {
+                                t.messages
+                                    .iter()
+                                    .rev()
+                                    .find(|m| !m.is_outgoing && !m.id.is_empty())
+                                    .map(|m| (t.id.clone(), t.is_group, m.id.clone()))
+                            })
+                            .collect();
+                        if !ack_targets.is_empty() {
+                            self.lifecycle.spawn_account(async move {
+                                for (tid, is_group, mid) in ack_targets {
+                                    let meta = engine
+                                        .store
+                                        .get_message_by_id(&mid)
+                                        .await
+                                        .map(|sm| {
+                                            crate::protocol::messaging::unread::SeenMessageMeta::from_stored(
+                                                &sm.msg_type,
+                                                &sm.sender_id,
+                                                sm.ts,
+                                                &sm.raw_json,
+                                            )
+                                        });
+                                    if let Err(err) = crate::protocol::messaging::unread::send_delivered_v2_with_meta(
+                                        &sess_ack,
+                                        &tid,
+                                        is_group,
+                                        &mid,
+                                        meta.as_ref(),
+                                    )
+                                    .await
+                                    {
+                                        crate::logger::log_error(
+                                            "messaging",
+                                            &format!("send_delivered_v2: {err}"),
+                                        );
+                                    }
+                                }
+                            });
+                        }
+                    }
                     self.emit(CoreEvent::WsMessagesReceived(ws_threads));
                 }
+            }
+        }
+    }
+
+    async fn handle_group_ws_controls(
+        &self,
+        uin: &str,
+        expected_epoch: u64,
+        data_node: &serde_json::Value,
+    ) {
+        if !self.store.matches_account_epoch(uin, expected_epoch) {
+            return;
+        }
+        for item in crate::protocol::wire::iter_control_items(data_node) {
+            let act_type = item
+                .get("act_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            if act_type != "group" {
+                continue;
+            }
+            let act = item.get("act").and_then(|v| v.as_str()).unwrap_or_default();
+            let parsed_data;
+            let data = match item.get("data") {
+                Some(serde_json::Value::String(raw)) => {
+                    parsed_data = serde_json::from_str::<serde_json::Value>(raw)
+                        .unwrap_or(serde_json::Value::Null);
+                    &parsed_data
+                }
+                Some(val) => val,
+                None => continue,
+            };
+            let gid = crate::protocol::wire::field_str(
+                data.get("groupId").or_else(|| data.get("group_id")),
+            )
+            .unwrap_or_default();
+            if gid.is_empty() {
+                continue;
+            }
+            let clean = crate::protocol::wire::strip_group_prefix(&gid);
+            if clean.is_empty() {
+                continue;
+            }
+            let canonical_id = format!("g{clean}");
+            let self_affected = data
+                .get("updateMembers")
+                .and_then(|v| v.as_array())
+                .is_some_and(|arr| {
+                    arr.iter().any(|m| {
+                        crate::protocol::wire::field_str(m.get("id")).is_some_and(|id| id == uin)
+                    })
+                });
+            if act == "disperse" || (matches!(act, "remove_member" | "leave") && self_affected) {
+                self.remove_dispersed_or_left_group(uin, expected_epoch, &canonical_id)
+                    .await;
+            } else {
+                self.refresh_group_thread(&canonical_id).await;
             }
         }
     }

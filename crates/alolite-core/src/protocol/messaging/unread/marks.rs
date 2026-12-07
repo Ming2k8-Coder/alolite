@@ -269,12 +269,207 @@ pub async fn fetch_manual_unread_marks(
     parse_manual_unread_marks(&response)
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SeenMessageMeta {
+    pub cli_msg_id: Option<String>,
+    pub sender_id: Option<String>,
+    pub dest_id: Option<String>,
+    pub msg_type: Option<String>,
+    pub st: Option<i64>,
+    pub at: Option<i64>,
+    pub cmd: Option<i64>,
+    pub ts: Option<i64>,
+}
+
+impl SeenMessageMeta {
+    pub fn from_stored(msg_type: &str, sender_id: &str, ts: i64, raw_json: &str) -> Self {
+        let raw: serde_json::Value = if raw_json.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(raw_json).unwrap_or(serde_json::Value::Null)
+        };
+        let pick_s = |keys: &[&str]| {
+            keys.iter().find_map(|k| {
+                raw.get(*k).and_then(|v| {
+                    v.as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| v.as_i64().map(|n| n.to_string()))
+                })
+            })
+        };
+        let pick_i = |keys: &[&str]| {
+            keys.iter().find_map(|k| {
+                raw.get(*k).and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                })
+            })
+        };
+        Self {
+            cli_msg_id: pick_s(&["cliMsgId", "client_message_id"]),
+            sender_id: pick_s(&["uidFrom", "fromUid", "senderId", "sender_id"])
+                .or_else(|| (!sender_id.is_empty()).then(|| sender_id.to_string())),
+            dest_id: pick_s(&["idTo", "toUid"])
+                .map(|d| crate::protocol::wire::strip_group_prefix(&d).to_string()),
+            msg_type: pick_s(&["originMsgType", "msgType"])
+                .or_else(|| (!msg_type.is_empty()).then(|| msg_type.to_string())),
+            st: pick_i(&["st"]),
+            at: pick_i(&["at"]),
+            cmd: pick_i(&["cmd"]),
+            ts: pick_i(&["ts", "sendDttm"]).or((ts > 0).then_some(ts)),
+        }
+    }
+}
+
+fn build_ack_v2_body(
+    clean_thread_id: &str,
+    is_group: bool,
+    last_msg_id: &str,
+    imei: &str,
+    meta: Option<&SeenMessageMeta>,
+    include_sender_id: bool,
+) -> serde_json::Value {
+    let cmi = meta
+        .and_then(|m| m.cli_msg_id.as_deref())
+        .unwrap_or(last_msg_id);
+    let si = meta
+        .and_then(|m| m.sender_id.as_deref())
+        .unwrap_or(clean_thread_id);
+    let di = if is_group {
+        clean_thread_id.to_string()
+    } else if let Some(dest) = meta.and_then(|m| m.dest_id.as_deref()) {
+        if dest != si {
+            dest.to_string()
+        } else {
+            "0".to_string()
+        }
+    } else {
+        "0".to_string()
+    };
+    let mt = meta
+        .and_then(|m| m.msg_type.as_deref())
+        .unwrap_or("chat.text");
+    let st = meta.and_then(|m| m.st).unwrap_or(-1);
+    let at = meta.and_then(|m| m.at).unwrap_or(-1);
+    let cmd = meta.and_then(|m| m.cmd).unwrap_or(-1);
+    let ts = meta.and_then(|m| m.ts).unwrap_or(-1);
+
+    let item = serde_json::json!({
+        "cmi": cmi,
+        "gmi": last_msg_id,
+        "si": si,
+        "di": di,
+        "mt": mt,
+        "st": st,
+        "at": at,
+        "cmd": cmd,
+        "ts": ts,
+    });
+    let msg_infos = if is_group {
+        serde_json::json!({
+            "data": [item],
+            "grid": clean_thread_id,
+        })
+    } else if include_sender_id {
+        serde_json::json!({
+            "data": [item],
+            "senderId": clean_thread_id,
+        })
+    } else {
+        serde_json::json!({
+            "data": [item],
+        })
+    };
+    serde_json::json!({
+        "msgInfos": msg_infos.to_string(),
+        "imei": imei,
+    })
+}
+
+fn build_seen_v2_body(
+    clean_thread_id: &str,
+    is_group: bool,
+    last_msg_id: &str,
+    imei: &str,
+    meta: Option<&SeenMessageMeta>,
+) -> serde_json::Value {
+    build_ack_v2_body(clean_thread_id, is_group, last_msg_id, imei, meta, true)
+}
+
+/// Sends `/api/message/deliveredv2` or `/api/group/deliveredv2` (with v1 `/delivered` fallback); no-ops when `block_delivered` is enabled.
+pub async fn send_delivered_v2_with_meta(
+    s: &crate::protocol::session::Session,
+    thread_id: &str,
+    is_group: bool,
+    last_msg_id: &str,
+    meta: Option<&SeenMessageMeta>,
+) -> anyhow::Result<crate::protocol::wire::ActionAck> {
+    crate::protocol::wire::require_login(s)?;
+    if s.privacy.block_delivered() {
+        return Ok(crate::protocol::wire::ActionAck::ok());
+    }
+    let clean = crate::protocol::wire::strip_group_prefix(thread_id)
+        .trim_start_matches('u')
+        .trim();
+    if clean.is_empty() || last_msg_id.trim().is_empty() {
+        return Ok(crate::protocol::wire::ActionAck::ok());
+    }
+    let has_full_meta = meta
+        .as_ref()
+        .is_some_and(|m| m.cli_msg_id.is_some() && m.sender_id.is_some());
+    let spec = if is_group {
+        crate::protocol::registry::group::DELIVERED_V2
+    } else {
+        crate::protocol::registry::message::DELIVERED_V2
+    };
+    let body = build_ack_v2_body(clean, is_group, last_msg_id, &s.imei, meta, false);
+    let dec = s.api_post(spec, Some(&body)).await?;
+    let ack = crate::protocol::wire::ActionAck::from_wire(&dec);
+    if ack.is_ok() && has_full_meta {
+        return Ok(ack);
+    }
+    let v1_spec = if is_group {
+        crate::protocol::registry::group::DELIVERED
+    } else {
+        crate::protocol::registry::message::DELIVERED
+    };
+    let msg_id_val: serde_json::Value = last_msg_id
+        .trim()
+        .parse::<i64>()
+        .map(serde_json::Value::from)
+        .unwrap_or_else(|_| serde_json::Value::from(last_msg_id.trim()));
+    let id_val: serde_json::Value = clean
+        .parse::<i64>()
+        .map(serde_json::Value::from)
+        .unwrap_or_else(|_| serde_json::Value::from(clean));
+    let v1_body = if is_group {
+        serde_json::json!({ "msg_ids": [msg_id_val], "grid": id_val, "seen": 0 })
+    } else {
+        serde_json::json!({ "msg_ids": [msg_id_val], "seen": 0 })
+    };
+    let v1_dec = s.api_post(v1_spec, Some(&v1_body)).await?;
+    Ok(crate::protocol::wire::ActionAck::from_wire(&v1_dec))
+}
+
 /// No-ops with `ActionAck::ok()` when `block_seen` is enabled in Privacy Guard.
 pub async fn send_seen_v2(
     s: &crate::protocol::session::Session,
     thread_id: &str,
     is_group: bool,
     last_msg_id: &str,
+) -> anyhow::Result<crate::protocol::wire::ActionAck> {
+    send_seen_v2_with_meta(s, thread_id, is_group, last_msg_id, None).await
+}
+
+/// Sends `/api/message/seenv2` or `/api/group/seenv2` with full message metadata, falling back to v1 `/seen` on rejection.
+pub async fn send_seen_v2_with_meta(
+    s: &crate::protocol::session::Session,
+    thread_id: &str,
+    is_group: bool,
+    last_msg_id: &str,
+    meta: Option<&SeenMessageMeta>,
 ) -> anyhow::Result<crate::protocol::wire::ActionAck> {
     crate::protocol::wire::require_login(s)?;
     if s.privacy.block_seen() {
@@ -286,31 +481,41 @@ pub async fn send_seen_v2(
     if clean.is_empty() || last_msg_id.trim().is_empty() {
         return Ok(crate::protocol::wire::ActionAck::ok());
     }
-    let (spec, body) = if is_group {
-        (
-            crate::protocol::registry::group::SEEN_V2,
-            serde_json::json!({
-                "msgInfos": serde_json::json!({
-                    "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
-                    "grid": clean,
-                }).to_string(),
-                "imei": s.imei,
-            }),
-        )
+    let has_full_meta = meta
+        .as_ref()
+        .is_some_and(|m| m.cli_msg_id.is_some() && m.sender_id.is_some());
+    let spec = if is_group {
+        crate::protocol::registry::group::SEEN_V2
     } else {
-        (
-            crate::protocol::registry::message::SEEN_V2,
-            serde_json::json!({
-                "msgInfos": serde_json::json!({
-                    "data": [{ "gmi": last_msg_id, "cmi": last_msg_id }],
-                    "senderId": clean,
-                }).to_string(),
-                "imei": s.imei,
-            }),
-        )
+        crate::protocol::registry::message::SEEN_V2
     };
+    let body = build_seen_v2_body(clean, is_group, last_msg_id, &s.imei, meta);
     let dec = s.api_post(spec, Some(&body)).await?;
-    Ok(crate::protocol::wire::ActionAck::from_wire(&dec))
+    let ack = crate::protocol::wire::ActionAck::from_wire(&dec);
+    if ack.is_ok() && has_full_meta {
+        return Ok(ack);
+    }
+    let v1_spec = if is_group {
+        crate::protocol::registry::group::SEEN
+    } else {
+        crate::protocol::registry::message::SEEN
+    };
+    let msg_id_val: serde_json::Value = last_msg_id
+        .trim()
+        .parse::<i64>()
+        .map(serde_json::Value::from)
+        .unwrap_or_else(|_| serde_json::Value::from(last_msg_id.trim()));
+    let id_val: serde_json::Value = clean
+        .parse::<i64>()
+        .map(serde_json::Value::from)
+        .unwrap_or_else(|_| serde_json::Value::from(clean));
+    let v1_body = if is_group {
+        serde_json::json!({ "msg_ids": [msg_id_val], "grid": id_val })
+    } else {
+        serde_json::json!({ "msg_ids": [msg_id_val], "senderId": id_val })
+    };
+    let v1_dec = s.api_post(v1_spec, Some(&v1_body)).await?;
+    Ok(crate::protocol::wire::ActionAck::from_wire(&v1_dec))
 }
 
 pub async fn set_unread_mark(
@@ -530,5 +735,30 @@ mod tests {
         assert_eq!(threads[0].unread.last_seen_id.as_deref(), Some("500"));
         assert_eq!(threads[0].unread.last_seen_react_id.as_deref(), Some("200"));
         assert!(threads[0].unread.unread_reaction.is_none());
+    }
+
+    #[test]
+    fn build_seen_v2_body_includes_zalo_msg_infos_fields() {
+        let meta = SeenMessageMeta::from_stored(
+            "chat.text",
+            "2001",
+            1796610000,
+            r#"{"cliMsgId":"9001","uidFrom":"2001","idTo":"9999","msgType":"chat.text","st":0,"at":0,"cmd":501,"ts":1796610000}"#,
+        );
+        let dm = build_seen_v2_body("2001", false, "5001", "imei-1", Some(&meta));
+        let dm_infos: serde_json::Value =
+            serde_json::from_str(dm["msgInfos"].as_str().unwrap()).unwrap();
+        assert_eq!(dm_infos["senderId"], "2001");
+        assert_eq!(dm_infos["data"][0]["cmi"], "9001");
+        assert_eq!(dm_infos["data"][0]["gmi"], "5001");
+        assert_eq!(dm_infos["data"][0]["si"], "2001");
+        assert_eq!(dm_infos["data"][0]["di"], "9999");
+        assert_eq!(dm_infos["data"][0]["cmd"], 501);
+
+        let grp = build_seen_v2_body("888", true, "5002", "imei-1", Some(&meta));
+        let grp_infos: serde_json::Value =
+            serde_json::from_str(grp["msgInfos"].as_str().unwrap()).unwrap();
+        assert_eq!(grp_infos["grid"], "888");
+        assert_eq!(grp_infos["data"][0]["di"], "888");
     }
 }
