@@ -1,7 +1,12 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { getIpcClient } from "@/shared/api/ipc";
-import { loadAntiPeekingPrefs, saveAntiPeekingPrefs } from "@/shared/domain/anti-peeking";
+import {
+  isAntiPeekingActive,
+  isDocumentUnfocused,
+  loadAntiPeekingPrefs,
+  saveAntiPeekingPrefs,
+} from "@/shared/domain/anti-peeking";
 import type { DevDiagnosticsSnapshot, UpdateCheckResult } from "@/shared/types/ipc.generated";
 import type {
   ImageViewerState,
@@ -16,6 +21,25 @@ import type {
 
 let toastSeq = 1;
 const initialAntiPeeking = loadAntiPeekingPrefs();
+
+function persistAntiPeekingState(
+  state: Pick<UIState, "antiPeekingBlur" | "antiPeekingAutoOnUnfocus">,
+): void {
+  saveAntiPeekingPrefs({
+    blurEnabled: state.antiPeekingBlur,
+    autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
+  });
+}
+
+export function selectAntiPeekingActive(
+  state: Pick<UIState, "antiPeekingBlur" | "antiPeekingAutoOnUnfocus" | "windowBlurred">,
+): boolean {
+  return isAntiPeekingActive({
+    blurEnabled: state.antiPeekingBlur,
+    autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
+    windowBlurred: state.windowBlurred,
+  });
+}
 
 export interface UIState {
   activeSection: NavSection;
@@ -139,7 +163,7 @@ export const useUIStore = create<UIState>()(
     threadsSidebarOpen: true,
     antiPeekingBlur: initialAntiPeeking.blurEnabled,
     antiPeekingAutoOnUnfocus: initialAntiPeeking.autoOnUnfocus,
-    windowBlurred: false,
+    windowBlurred: isDocumentUnfocused(),
 
     updateChecking: false,
     updateInfo: null,
@@ -263,28 +287,19 @@ export const useUIStore = create<UIState>()(
     setAntiPeekingBlur: (enabled) =>
       set((state) => {
         state.antiPeekingBlur = enabled;
-        saveAntiPeekingPrefs({
-          blurEnabled: enabled,
-          autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
-        });
+        persistAntiPeekingState(state);
       }),
 
     toggleAntiPeekingBlur: () =>
       set((state) => {
         state.antiPeekingBlur = !state.antiPeekingBlur;
-        saveAntiPeekingPrefs({
-          blurEnabled: state.antiPeekingBlur,
-          autoOnUnfocus: state.antiPeekingAutoOnUnfocus,
-        });
+        persistAntiPeekingState(state);
       }),
 
     setAntiPeekingAutoOnUnfocus: (enabled) =>
       set((state) => {
         state.antiPeekingAutoOnUnfocus = enabled;
-        saveAntiPeekingPrefs({
-          blurEnabled: state.antiPeekingBlur,
-          autoOnUnfocus: enabled,
-        });
+        persistAntiPeekingState(state);
       }),
 
     setWindowBlurred: (blurred) =>

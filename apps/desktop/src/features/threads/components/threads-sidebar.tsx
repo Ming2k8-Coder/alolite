@@ -86,12 +86,16 @@ import {
 } from "@/shared/lib/recent-searches";
 import { hasVisibleDraftIndicator } from "@/shared/domain/thread-drafts";
 import { cn } from "cn";
-import { isAntiPeekingActive } from "@/shared/domain/anti-peeking";
+import {
+  ANTI_PEEKING_THREAD_BLUR_CLASS,
+  formatAntiPeekingShortcut,
+} from "@/shared/domain/anti-peeking";
 import {
   useAuthStore,
   useChatStore,
   useContactsStore,
   useSettingsStore,
+  selectAntiPeekingActive,
   useUIStore,
 } from "@/stores";
 import {
@@ -159,9 +163,7 @@ export function ThreadsSidebar() {
   const sidebarSearchFocusSeq = useUIStore((s) => s.sidebarSearchFocusSeq);
   const antiPeekingBlur = useUIStore((s) => s.antiPeekingBlur);
   const toggleAntiPeekingBlur = useUIStore((s) => s.toggleAntiPeekingBlur);
-  const antiPeekingActive = useUIStore((s) =>
-    isAntiPeekingActive(s.antiPeekingBlur, s.antiPeekingAutoOnUnfocus, s.windowBlurred),
-  );
+  const antiPeekingActive = useUIStore(selectAntiPeekingActive);
   const setActiveSection = useUIStore((s) => s.setActiveSection);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
@@ -365,6 +367,7 @@ export function ThreadsSidebar() {
   const isMac =
     typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
   const shortcutLabel = isMac ? "⌘K" : "Ctrl+K";
+  const antiPeekingShortcut = formatAntiPeekingShortcut(isMac);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -606,7 +609,7 @@ export function ThreadsSidebar() {
                   type="button"
                   variant={antiPeekingBlur ? "secondary" : "ghost"}
                   size="icon-sm"
-                  aria-label="Chế độ chống nhìn trộm (Ctrl+Shift+B)"
+                  aria-label={`Chế độ chống nhìn trộm (${antiPeekingShortcut})`}
                   aria-pressed={antiPeekingBlur}
                   onClick={toggleAntiPeekingBlur}
                   className={cn(
@@ -614,14 +617,18 @@ export function ThreadsSidebar() {
                     antiPeekingBlur ? "text-primary" : "text-muted-foreground",
                   )}
                 >
-                  {antiPeekingBlur ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {antiPeekingBlur ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
                 </Button>
               }
             />
             <TooltipContent>
               {antiPeekingBlur
-                ? "Tắt chống nhìn trộm (Ctrl+Shift+B)"
-                : "Bật chống nhìn trộm (Ctrl+Shift+B)"}
+                ? `Tắt chống nhìn trộm (${antiPeekingShortcut})`
+                : `Bật chống nhìn trộm (${antiPeekingShortcut})`}
             </TooltipContent>
           </Tooltip>
         </div>
@@ -916,17 +923,24 @@ export function ThreadsSidebar() {
                         syncRecentSearchesToServer(next);
                         closeSearch();
                       }}
-                      className="h-11 min-w-0 flex-1 justify-start gap-3 px-2.5 text-left font-normal hover:bg-transparent"
+                      className="group/thread h-11 min-w-0 flex-1 justify-start gap-3 px-2.5 text-left font-normal hover:bg-transparent"
                     >
-                      <UserAvatar
-                        id={item.id}
-                        name={item.name}
-                        avatarUrl={item.avatar}
-                        isGroup={item.is_group}
-                        size={34}
-                      />
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {item.name}
+                      <span
+                        className={cn(
+                          "flex min-w-0 flex-1 items-center gap-3",
+                          antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                        )}
+                      >
+                        <UserAvatar
+                          id={item.id}
+                          name={item.name}
+                          avatarUrl={item.avatar}
+                          isGroup={item.is_group}
+                          size={34}
+                        />
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {item.name}
+                        </span>
                       </span>
                     </Button>
                     <Button
@@ -977,9 +991,14 @@ export function ThreadsSidebar() {
                     avatar: phoneLookupResult.avatar,
                   })
                 }
-                className="flex h-auto w-full items-center justify-between gap-2.5 rounded-md px-2.5 py-2 text-left font-normal"
+                className="group/thread flex h-auto w-full items-center justify-between gap-2.5 rounded-md px-2.5 py-2 text-left font-normal"
               >
-                <span className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={cn(
+                    "flex min-w-0 items-center gap-2.5",
+                    antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                  )}
+                >
                   <UserAvatar
                     id={phoneLookupResult.user_id}
                     name={phoneLookupResult.display_name || phoneLookupResult.zalo_name}
@@ -1033,25 +1052,32 @@ export function ThreadsSidebar() {
                       syncRecentSearchesToServer(next);
                       closeSearch();
                     }}
-                    className="flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
+                    className="group/thread flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
                   >
-                    <UserAvatar
-                      id={t.id}
-                      name={t.name}
-                      avatarUrl={t.avatar}
-                      isGroup={t.is_group}
-                      size={34}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        <HighlightedText text={t.name || t.id} query={trimmedSearch} />
-                      </span>
-                      {matchedMemberName ? (
-                        <span className="truncate text-xs text-muted-foreground">
-                          Thành viên:{" "}
-                          <HighlightedText text={matchedMemberName} query={trimmedSearch} />
+                    <span
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-2.5",
+                        antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                      )}
+                    >
+                      <UserAvatar
+                        id={t.id}
+                        name={t.name}
+                        avatarUrl={t.avatar}
+                        isGroup={t.is_group}
+                        size={34}
+                      />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          <HighlightedText text={t.name || t.id} query={trimmedSearch} />
                         </span>
-                      ) : null}
+                        {matchedMemberName ? (
+                          <span className="truncate text-xs text-muted-foreground">
+                            Thành viên:{" "}
+                            <HighlightedText text={matchedMemberName} query={trimmedSearch} />
+                          </span>
+                        ) : null}
+                      </span>
                     </span>
                   </Button>
                 ))}
@@ -1090,29 +1116,36 @@ export function ThreadsSidebar() {
                       setQuoteHighlightId(msgKey);
                       closeSearch();
                     }}
-                    className="flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
+                    className="group/thread flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
                   >
-                    <UserAvatar
-                      id={t.id}
-                      name={t.name}
-                      avatarUrl={t.avatar}
-                      isGroup={t.is_group}
-                      size={34}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-foreground">
-                          {t.name || t.id}
+                    <span
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-2.5",
+                        antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                      )}
+                    >
+                      <UserAvatar
+                        id={t.id}
+                        name={t.name}
+                        avatarUrl={t.avatar}
+                        isGroup={t.is_group}
+                        size={34}
+                      />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {t.name || t.id}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                            {m.time}
+                          </span>
                         </span>
-                        <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                          {m.time}
+                        <span className="truncate text-xs text-muted-foreground">
+                          <HighlightedText
+                            text={buildSearchSnippet(cleanSidebarPreview(m.text), trimmedSearch)}
+                            query={trimmedSearch}
+                          />
                         </span>
-                      </span>
-                      <span className="truncate text-xs text-muted-foreground">
-                        <HighlightedText
-                          text={buildSearchSnippet(cleanSidebarPreview(m.text), trimmedSearch)}
-                          query={trimmedSearch}
-                        />
                       </span>
                     </span>
                   </Button>
@@ -1151,20 +1184,27 @@ export function ThreadsSidebar() {
                       setQuoteHighlightId(msgKey);
                       closeSearch();
                     }}
-                    className="flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
+                    className="group/thread flex h-auto items-center justify-start gap-2.5 px-2.5 py-2 text-left font-normal"
                   >
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                      <FileText className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-xs font-medium text-foreground">
-                        <HighlightedText
-                          text={m.link_title || cleanSidebarPreview(m.text)}
-                          query={trimmedSearch}
-                        />
+                    <span
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-2.5",
+                        antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                      )}
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <FileText className="h-4 w-4" aria-hidden="true" />
                       </span>
-                      <span className="truncate text-[11px] text-muted-foreground">
-                        {t.name || t.id} · {m.time}
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-xs font-medium text-foreground">
+                          <HighlightedText
+                            text={m.link_title || cleanSidebarPreview(m.text)}
+                            query={trimmedSearch}
+                          />
+                        </span>
+                        <span className="truncate text-[11px] text-muted-foreground">
+                          {t.name || t.id} · {m.time}
+                        </span>
                       </span>
                     </span>
                   </Button>
@@ -1296,9 +1336,8 @@ export function ThreadsSidebar() {
                   >
                     <span
                       className={cn(
-                        "relative inline-flex shrink-0 transition-[filter] duration-150",
-                        antiPeekingActive &&
-                          "blur-[5px] group-focus-within/thread:blur-none group-hover/thread:blur-none",
+                        "relative inline-flex shrink-0",
+                        antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
                       )}
                     >
                       <UserAvatar
@@ -1315,9 +1354,8 @@ export function ThreadsSidebar() {
                     </span>
                     <span
                       className={cn(
-                        "flex min-w-0 flex-1 flex-col transition-[filter] duration-150",
-                        antiPeekingActive &&
-                          "blur-[5px] group-focus-within/thread:blur-none group-hover/thread:blur-none",
+                        "flex min-w-0 flex-1 flex-col",
+                        antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
                       )}
                     >
                       <span className="flex items-center justify-between gap-2">

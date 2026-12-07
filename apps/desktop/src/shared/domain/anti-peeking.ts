@@ -3,7 +3,20 @@ export interface AntiPeekingPrefs {
   autoOnUnfocus: boolean;
 }
 
+export interface AntiPeekingState extends AntiPeekingPrefs {
+  windowBlurred: boolean;
+}
+
 export const ANTI_PEEKING_STORAGE_KEY = "alolite.anti_peeking_v1";
+
+export const ANTI_PEEKING_THREAD_BLUR_CLASS =
+  "blur-[5px] transition-[filter] duration-150 group-hover/thread:blur-none group-focus-visible/thread:blur-none";
+
+export const ANTI_PEEKING_ITEM_BLUR_CLASS =
+  "blur-[5px] transition-[filter] duration-150 hover:blur-none focus-visible:blur-none has-focus-visible:blur-none";
+
+export const ANTI_PEEKING_BUBBLE_BLUR_CLASS =
+  "blur-[6px] transition-[filter] duration-150 hover:blur-none focus-visible:blur-none has-focus-visible:blur-none";
 
 const DEFAULT_PREFS: AntiPeekingPrefs = {
   blurEnabled: false,
@@ -51,10 +64,22 @@ export function saveAntiPeekingPrefs(
   }
 }
 
-export function isAntiPeekingActive(
-  blurEnabled: boolean,
-  autoOnUnfocus: boolean,
-  windowBlurred: boolean,
+export function isAntiPeekingActive(state: AntiPeekingState): boolean {
+  return state.blurEnabled || (state.autoOnUnfocus && state.windowBlurred);
+}
+
+export function isDocumentUnfocused(
+  doc: Pick<Document, "hidden" | "hasFocus"> | null = typeof document !== "undefined"
+    ? document
+    : null,
 ): boolean {
-  return blurEnabled || (autoOnUnfocus && windowBlurred);
+  if (!doc) return false;
+  return Boolean(doc.hidden) || (typeof doc.hasFocus === "function" && !doc.hasFocus());
+}
+
+export function formatAntiPeekingShortcut(
+  isMac: boolean = typeof navigator !== "undefined" &&
+    /Mac|iPod|iPhone|iPad/i.test(navigator.platform),
+): string {
+  return isMac ? "Cmd+Shift+B" : "Ctrl+Shift+B";
 }

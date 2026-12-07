@@ -6,6 +6,7 @@ import {
   formatIpcError,
   openExternalUrl,
 } from "@/shared/commands";
+import { isDocumentUnfocused } from "@/shared/domain/anti-peeking";
 import { attachContextMenuGuard } from "@/shared/lib/context-menu-guard";
 import { WifiOff } from "lucide-react";
 import { Button } from "@/shared/ui/button";
@@ -125,15 +126,18 @@ export function App() {
         toggleAntiPeekingBlur();
       }
     };
+    const syncWindowBlur = () => setWindowBlurred(isDocumentUnfocused());
     const onBlur = () => setWindowBlurred(true);
-    const onFocus = () => setWindowBlurred(false);
+    syncWindowBlur();
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
+    window.addEventListener("focus", syncWindowBlur);
+    document.addEventListener("visibilitychange", syncWindowBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", syncWindowBlur);
+      document.removeEventListener("visibilitychange", syncWindowBlur);
     };
   }, [setSettingsOpen, toggleAntiPeekingBlur, setWindowBlurred]);
 

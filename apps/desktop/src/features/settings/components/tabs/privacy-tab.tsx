@@ -6,6 +6,7 @@ import {
   updateAccountPrivacySetting,
   updateTwoFactorSetting,
 } from "@/shared/commands";
+import { formatAntiPeekingShortcut } from "@/shared/domain/anti-peeking";
 import type { HiddenChatPinMode } from "@/shared/domain/hidden-chat-pin";
 import type { AccountPrivacyPatch } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
@@ -330,7 +331,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       <SettingCard>
         <SwitchRow
           label="Làm mờ nội dung chống nhìn trộm"
-          desc="Làm mờ danh sách hội thoại và bong bóng tin nhắn; di chuột vào để xem rõ (Ctrl+Shift+B)."
+          desc={`Làm mờ danh sách hội thoại và bong bóng tin nhắn; di chuột vào để xem rõ (${formatAntiPeekingShortcut()}).`}
           checked={antiPeekingBlur}
           onChange={setAntiPeekingBlur}
         />
