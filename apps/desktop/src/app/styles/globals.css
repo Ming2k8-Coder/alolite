@@ -93,8 +93,8 @@
   --muted-foreground: #a1a1aa;
   --accent: #27272a;
   --accent-foreground: #fafafa;
-  --destructive: #f87171;
-  --destructive-foreground: #450a0a;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
   --border: #27272a;
   --input: #3f3f46;
   --ring: #3b82f6;
@@ -132,8 +132,8 @@
     --muted-foreground: #a1a1aa;
     --accent: #27272a;
     --accent-foreground: #fafafa;
-    --destructive: #f87171;
-    --destructive-foreground: #450a0a;
+    --destructive: #dc2626;
+    --destructive-foreground: #ffffff;
     --border: #27272a;
     --input: #3f3f46;
     --ring: #3b82f6;
@@ -250,6 +250,12 @@
   ::-webkit-scrollbar-thumb:hover {
     background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
   }
+}
+
+/* WebKitGTK marks programmatic focus (window focus, modal close, right-click) as :focus-visible. */
+:root:not([data-input-modality="keyboard"]) *:focus-visible {
+  outline: none;
+  --tw-ring-shadow: 0 0 #0000;
 }
 
 @media (prefers-reduced-motion: reduce) {

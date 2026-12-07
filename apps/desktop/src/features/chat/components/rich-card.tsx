@@ -4,13 +4,20 @@ import {
   Copy,
   ExternalLink,
   Info,
+  KeyRound,
   Landmark,
   Mail,
   MapPin,
   UserRound,
 } from "lucide-react";
 
-import { formatIpcError, lookupPhone, openExternalUrl } from "@/shared/commands";
+import {
+  formatIpcError,
+  lookupPhone,
+  openExternalUrl,
+  searchStickers,
+  sendSticker,
+} from "@/shared/commands";
 import { buildGoogleMapsUrl, isSafeCardUrl } from "@/shared/domain/messages";
 import type {
   BankCardPayload,
@@ -24,7 +31,7 @@ import type {
 } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
-import { useChatStore, useContactsStore, useUIStore } from "@/stores";
+import { useChatStore, useContactsStore, usePickerCatalogStore, useUIStore } from "@/stores";
 import { cn } from "cn";
 
 interface RichCardMediaProps {
@@ -98,6 +105,21 @@ function ExternalCardLink({
   );
 }
 
+const CARD_ACTION_LABELS: Record<string, string> = {
+  "action.group.open.admintool": "Quản lý nhóm",
+  "action.open.sendsticker": "Gửi lời chào",
+  "action.open.reminder": "Xem nhắc hẹn",
+  "action.open.calendar.event": "Xem sự kiện",
+};
+
+function resolveCardActionLabel(act: CardActionButton): string {
+  const mapped = CARD_ACTION_LABELS[act.action_id];
+  if (mapped && (!act.title || act.title === act.action_id)) {
+    return mapped;
+  }
+  return act.title || act.action_id;
+}
+
 function ActionRow({
   actions,
   onNotify,
@@ -110,6 +132,7 @@ function ActionRow({
     <div className="mt-2 flex flex-wrap gap-1.5">
       {actions.map((act, idx) => {
         const safeHref = isSafeCardUrl(act.href);
+        const label = resolveCardActionLabel(act);
         return (
           <Button
             key={`${act.action_id}-${idx}`}
@@ -117,14 +140,93 @@ function ActionRow({
             variant="outline"
             size="xs"
             onClick={() => {
+              if (act.action_id === "action.group.open.admintool") {
+                if (!useChatStore.getState().infoDrawerOpen) {
+                  useChatStore.getState().toggleInfoDrawer();
+                }
+                useUIStore.getState().setInfoDrawerView("manage");
+                return;
+              }
+              if (act.action_id === "action.open.sendsticker") {
+                const { selectedThreadId, threadsById } = useChatStore.getState();
+                const activeThread = selectedThreadId ? threadsById[selectedThreadId] : undefined;
+                let parsedSticker: { id: number; cateId: number; type: number } | null = null;
+                if (act.data) {
+                  try {
+                    const raw = JSON.parse(act.data) as {
+                      stickerList?: {
+                        id?: number;
+                        catId?: number;
+                        cateId?: number;
+                        type?: number;
+                      }[];
+                      id?: number;
+                      catId?: number;
+                      cateId?: number;
+                      type?: number;
+                    };
+                    const item = raw.stickerList?.[0] ?? raw;
+                    const sid = Number(item.id);
+                    const cid = Number(item.cateId ?? item.catId ?? 0);
+                    const stype = Number(item.type ?? 1);
+                    if (Number.isFinite(sid) && sid > 0) {
+                      parsedSticker = { id: sid, cateId: cid, type: stype };
+                    }
+                  } catch {
+                    parsedSticker = null;
+                  }
+                }
+                if (activeThread && !parsedSticker) {
+                  const catalog = usePickerCatalogStore.getState();
+                  const pool = [
+                    ...catalog.popularStickers,
+                    ...catalog.onionStickers,
+                    ...catalog.recentStickers,
+                  ];
+                  const helloItem =
+                    pool.find((s) => /hello|hi|chào/i.test(s.label)) ?? pool[0] ?? null;
+                  if (helloItem) {
+                    parsedSticker = {
+                      id: helloItem.sticker_id,
+                      cateId: helloItem.cate_id,
+                      type: helloItem.sticker_type,
+                    };
+                  }
+                }
+                if (activeThread && parsedSticker) {
+                  void sendSticker(
+                    activeThread.id,
+                    parsedSticker.id,
+                    parsedSticker.cateId,
+                    parsedSticker.type,
+                    activeThread.is_group,
+                  );
+                } else if (activeThread) {
+                  void searchStickers("hello").then(() => {
+                    const found = usePickerCatalogStore.getState().stickerSearchResults[0];
+                    if (found) {
+                      return sendSticker(
+                        activeThread.id,
+                        found.sticker_id,
+                        found.cate_id,
+                        found.sticker_type,
+                        activeThread.is_group,
+                      );
+                    }
+                    onNotify?.("Chưa tải được sticker lời chào, hãy thử mở bảng sticker");
+                    return undefined;
+                  });
+                }
+                return;
+              }
               if (safeHref) {
                 openSafeLink(safeHref);
               } else {
-                onNotify?.(act.title || "Thao tác không khả dụng trên bản máy tính");
+                onNotify?.(label || "Thao tác không khả dụng trên bản máy tính");
               }
             }}
           >
-            <span>{act.title || act.action_id}</span>
+            <span>{label}</span>
             {safeHref ? <ExternalLink className="h-3 w-3" aria-hidden="true" /> : null}
           </Button>
         );
@@ -358,27 +460,39 @@ function ECardView({
   const safeHref = isSafeCardUrl(card.href);
   const snippet = card.preview_text.trim() || "[Thiệp]";
 
+  const isAdminCard = card.actions.some((a) => a.action_id === "action.group.open.admintool");
+  const bannerImage = safeThumb ?? (isAdminCard ? safeHref : null);
+  const showSnippetRow = Boolean(snippet && snippet !== card.title.trim());
+
   return (
     <div className={cardFrameClass(flush)}>
-      {safeThumb ? (
+      {bannerImage ? (
         <img
-          src={safeThumb}
+          src={bannerImage}
           alt={card.title || snippet}
           className="h-32 w-full object-cover"
           loading="lazy"
         />
+      ) : isAdminCard ? (
+        <div className="flex h-20 items-center justify-center border-b border-border/60 bg-primary/15">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-background/90 text-primary shadow-xs">
+            <KeyRound className="h-5 w-5" aria-hidden="true" />
+          </div>
+        </div>
       ) : null}
       <div className="space-y-1 px-3 py-2.5">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-          <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{snippet}</span>
-        </div>
+        {showSnippetRow ? (
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{snippet}</span>
+          </div>
+        ) : null}
         {card.title ? <p className="text-sm font-medium">{card.title}</p> : null}
         {card.description ? (
           <p className="line-clamp-3 text-xs text-muted-foreground">{card.description}</p>
         ) : null}
         <ActionRow actions={card.actions} onNotify={onNotify} />
-        {safeHref ? (
+        {safeHref && !isAdminCard ? (
           <div className="pt-0.5">
             <ExternalCardLink href={safeHref} label="Xem chi tiết" />
           </div>

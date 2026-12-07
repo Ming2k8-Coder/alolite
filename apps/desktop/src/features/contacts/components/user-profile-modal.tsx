@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Ban,
+  ChevronRight,
   Contact,
   ImageOff,
   Loader2,
@@ -18,6 +19,7 @@ import {
   blockUser,
   fetchMediaImage,
   fetchUserProfile,
+  formatIpcError,
   removeFriend,
   reportUser,
   sendContactCard,
@@ -175,7 +177,7 @@ export function UserProfileModal() {
   const [reportReason, setReportReason] = useState("2");
   const [reportContent, setReportContent] = useState("");
   const [photosExpanded, setPhotosExpanded] = useState(false);
-  const [viewMode, setViewMode] = useState<"profile" | "edit">("profile");
+  const [viewMode, setViewMode] = useState<"profile" | "edit" | "mutual_groups">("profile");
   const [editName, setEditName] = useState("");
   const [editStatus, setEditStatus] = useState("");
   const [editGender, setEditGender] = useState("0");
@@ -204,7 +206,7 @@ export function UserProfileModal() {
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
+          setError(formatIpcError(err));
         }
       })
       .finally(() => {
@@ -347,7 +349,7 @@ export function UserProfileModal() {
         <DialogContent className="max-w-sm overflow-hidden p-0">
           <DialogHeader className="border-b border-border px-4 py-3">
             <div className="flex items-center gap-2">
-              {viewMode === "edit" ? (
+              {viewMode !== "profile" ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -360,12 +362,51 @@ export function UserProfileModal() {
                 </Button>
               ) : null}
               <DialogTitle className="text-sm font-semibold">
-                {viewMode === "edit" ? "Cập nhật thông tin" : "Thông tin tài khoản"}
+                {viewMode === "edit"
+                  ? "Cập nhật thông tin"
+                  : viewMode === "mutual_groups"
+                    ? `Nhóm chung (${mutualGroups.length})`
+                    : "Thông tin tài khoản"}
               </DialogTitle>
             </div>
           </DialogHeader>
 
-          {viewMode === "edit" ? (
+          {viewMode === "mutual_groups" ? (
+            <ScrollArea className="max-h-[78vh]">
+              <div className="flex flex-col gap-1 p-3">
+                {mutualGroups.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-muted-foreground">
+                    Không có nhóm chung nào
+                  </p>
+                ) : (
+                  mutualGroups.map((group) => (
+                    <Button
+                      key={group.id}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setActiveSection("chat");
+                        setInChatSearchOpen(false);
+                        selectThread(group.id);
+                        setProfileModalUser(null);
+                      }}
+                      className="h-auto w-full justify-start gap-2.5 px-2.5 py-2 text-left text-xs font-normal"
+                    >
+                      <UserAvatar
+                        id={group.id}
+                        name={group.name}
+                        avatarUrl={group.avatar}
+                        isGroup
+                        size={28}
+                      />
+                      <span className="truncate font-medium text-foreground">{group.name}</span>
+                    </Button>
+                  ))
+                )}
+              </div>
+            </ScrollArea>
+          ) : viewMode === "edit" ? (
             <ScrollArea className="max-h-[78vh]">
               <div className="flex flex-col gap-3 p-4">
                 <div className="flex flex-col gap-1.5">
@@ -781,43 +822,25 @@ export function UserProfileModal() {
 
                 <div className="mt-4 border-t border-border pt-2">
                   {!isSelf ? (
-                    <div className="px-4 py-1.5">
-                      <div className="flex items-center gap-2.5 text-xs text-foreground">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={mutualGroups.length === 0}
+                      onClick={() => setViewMode("mutual_groups")}
+                      className="flex h-auto w-full justify-between rounded-none px-4 py-2.5 text-left text-xs font-normal text-foreground"
+                    >
+                      <span className="flex items-center gap-2.5">
                         <Users
                           className="h-4 w-4 shrink-0 text-muted-foreground"
                           aria-hidden="true"
                         />
                         <span>Nhóm chung ({mutualGroups.length})</span>
-                      </div>
-                      {mutualGroups.length > 0 ? (
-                        <div className="mt-1.5 flex flex-col gap-0.5">
-                          {mutualGroups.slice(0, 4).map((group) => (
-                            <Button
-                              key={group.id}
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setActiveSection("chat");
-                                setInChatSearchOpen(false);
-                                selectThread(group.id);
-                                setProfileModalUser(null);
-                              }}
-                              className="h-auto justify-start gap-2 px-2 py-1.5 text-left text-xs font-normal"
-                            >
-                              <UserAvatar
-                                id={group.id}
-                                name={group.name}
-                                avatarUrl={group.avatar}
-                                isGroup
-                                size={22}
-                              />
-                              <span className="truncate">{group.name}</span>
-                            </Button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
+                      </span>
+                      <ChevronRight
+                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </Button>
                   ) : null}
 
                   <Button

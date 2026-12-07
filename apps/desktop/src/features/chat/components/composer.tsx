@@ -185,7 +185,13 @@ export function Composer({ thread }: ComposerProps) {
     thread.is_group &&
     (thread.preview === "Only owner/admins can send messages" ||
       thread.preview === "Chỉ trưởng/phó nhóm mới được gửi tin nhắn" ||
-      ("is_locked" in thread && Boolean(thread.is_locked)));
+      ("is_locked" in thread && Boolean(thread.is_locked)) ||
+      Boolean(
+        thread.presentation.group_settings?.lock_send_msg &&
+        thread.presentation.creator_id &&
+        thread.presentation.creator_id !== currentUserUin &&
+        !(thread.presentation.admin_ids ?? []).includes(currentUserUin),
+      ));
   const canSuggestMentions = thread.is_group && (settings?.suggest_mentions ?? true);
   const mentionCandidates =
     canSuggestMentions && mentionTrigger && dismissedTriggerStart !== mentionTrigger.start
@@ -314,27 +320,39 @@ export function Composer({ thread }: ComposerProps) {
   ]);
 
   const sendNow = async () => {
+    const clean = text.trim();
+    const outgoingMentions = thread.is_group ? toOutgoingMentions(text, pendingMentions) : [];
     if (pendingUpload) {
       const { fileName, bytes } = pendingUpload;
+      const quoted = replyingTo;
       setPendingUpload(null);
-      await sendAttachmentBytes(
-        thread.id,
-        thread.is_group,
-        fileName,
-        Array.from(bytes),
-        text.trim(),
-      );
       setText("");
       setPendingMentions([]);
+      setMentionTrigger(null);
+      setMentionIndex(0);
+      setDismissedTriggerStart(null);
       setQmTrigger(null);
       setQmIndex(0);
       setDismissedQmStart(null);
+      if (quoted) {
+        setReplyingTo(null);
+      }
       clearThreadDraft(thread.id);
+      if (quoted) {
+        await sendQuote(
+          thread.id,
+          clean || `[Tệp đính kèm: ${fileName}]`,
+          quoted,
+          thread.is_group,
+          clean ? outgoingMentions : [],
+        );
+        await sendAttachmentBytes(thread.id, thread.is_group, fileName, Array.from(bytes), "");
+      } else {
+        await sendAttachmentBytes(thread.id, thread.is_group, fileName, Array.from(bytes), clean);
+      }
       return;
     }
-    const clean = text.trim();
     if (!clean) return;
-    const outgoingMentions = thread.is_group ? toOutgoingMentions(text, pendingMentions) : [];
     setText("");
     setPendingMentions([]);
     setMentionTrigger(null);
@@ -874,7 +892,7 @@ export function Composer({ thread }: ComposerProps) {
         </div>
       ) : null}
 
-      <div className="flex items-center gap-2 rounded-md pt-0.5 focus-within:ring-1 focus-within:ring-ring">
+      <div className="flex items-center gap-2 rounded-md pt-0.5">
         <Textarea
           ref={textareaRef}
           aria-label={`Nhập tin nhắn tới ${thread.name || thread.id}`}
