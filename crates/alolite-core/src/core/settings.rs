@@ -353,8 +353,10 @@ mod tests {
 
     #[test]
     fn apply_account_privacy_patch_preserves_local_block_seen_config() {
-        let mut settings = AppSettings::default();
-        settings.block_seen = false;
+        let mut settings = AppSettings {
+            block_seen: false,
+            ..Default::default()
+        };
         let patch = AccountPrivacyPatch {
             show_seen_status: Some(false),
             archived_chat_status: Some(true),
