@@ -173,6 +173,7 @@ impl CoreEngine {
                     };
                     if applied && !loaded_uin.is_empty() {
                         self.store.switch_account(&loaded_uin);
+                        self.switch_account_settings(&loaded_uin);
                     }
                 }
             })
@@ -422,7 +423,10 @@ impl CoreEngine {
         }
         self.reset_runtime_sync_state();
         let next_epoch = match kind {
-            TeardownKind::Logout | TeardownKind::SwitchAccount => self.store.switch_account(""),
+            TeardownKind::Logout | TeardownKind::SwitchAccount => {
+                self.switch_account_settings("");
+                self.store.switch_account("")
+            }
             TeardownKind::WipeLocalData => self.store.bump_epoch(),
         };
         self.lifecycle
@@ -832,6 +836,7 @@ impl CoreEngine {
             .map(|l| l.send2me_id.clone())
             .unwrap_or_default();
         self.reset_runtime_sync_state();
+        self.switch_account_settings(&uin);
         let bootstrap_epoch = self.store.switch_account(&uin);
         let persisted_ps = self.store.load_poll_state_for(&uin).await;
         if !self.store.matches_account_epoch(&uin, bootstrap_epoch) {
@@ -1047,6 +1052,7 @@ impl CoreEngine {
             }
         };
         if loaded && !uin.is_empty() {
+            self.switch_account_settings(&uin);
             let switch_epoch = self.store.switch_account(&uin);
             let snapshot = self.session_snapshot();
             let verified =

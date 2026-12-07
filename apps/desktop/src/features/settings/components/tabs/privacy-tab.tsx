@@ -9,7 +9,6 @@ import {
 import type { HiddenChatPinMode } from "@/shared/domain/hidden-chat-pin";
 import type { AccountPrivacyPatch } from "@/shared/types/ipc.generated";
 import { Alert, AlertDescription } from "@/shared/ui/alert";
-import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
 import { HiddenChatPinDialog } from "@/shared/ui/hidden-chat-pin-dialog";
 import { Switch } from "@/shared/ui/switch";
@@ -32,11 +31,13 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
   const showToast = useUIStore((s) => s.showToast);
   const [pinDialogMode, setPinDialogMode] = useState<HiddenChatPinMode | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [updatingServer, setUpdatingServer] = useState(false);
+  const [pendingPatch, setPendingPatch] = useState<Partial<typeof settings>>({});
   const [syncError, setSyncError] = useState<string | null>(null);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState<boolean | null>(null);
   const [twoFactorPending, setTwoFactorPending] = useState(false);
   const [otpChallenge, setOtpChallenge] = useState<TwoFactorOtpChallenge | null>(null);
+
+  const effectiveSettings = { ...settings, ...pendingPatch };
 
   const syncFromServer = useCallback(
     async (manual: boolean) => {
@@ -63,9 +64,14 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
     void syncFromServer(false);
   }, [syncFromServer]);
 
-  const applyServerPatch = async (patch: AccountPrivacyPatch) => {
-    setUpdatingServer(true);
+  const applyServerPatch = async (
+    patch: AccountPrivacyPatch,
+    optimistic?: Partial<typeof settings>,
+  ) => {
     setSyncError(null);
+    if (optimistic) {
+      setPendingPatch((prev) => ({ ...prev, ...optimistic }));
+    }
     try {
       await updateAccountPrivacySetting(patch);
     } catch (err) {
@@ -73,7 +79,15 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       setSyncError(msg);
       showToast(msg, "error");
     } finally {
-      setUpdatingServer(false);
+      if (optimistic) {
+        setPendingPatch((prev) => {
+          const next = { ...prev };
+          for (const k of Object.keys(optimistic) as (keyof typeof settings)[]) {
+            delete next[k];
+          }
+          return next;
+        });
+      }
     }
   };
 
@@ -106,11 +120,6 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
     }
   };
 
-  const twoFactorBadgeVariant =
-    twoFactorEnabled === true ? "online" : twoFactorEnabled === false ? "secondary" : "outline";
-  const twoFactorBadgeLabel =
-    twoFactorEnabled === true ? "Đang bật" : twoFactorEnabled === false ? "Đang tắt" : "Chưa rõ";
-
   return (
     <>
       <div className="mb-3 flex items-center justify-between gap-2 pr-4">
@@ -119,7 +128,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
           type="button"
           variant="outline"
           size="sm"
-          disabled={syncing || updatingServer}
+          disabled={syncing}
           onClick={() => void syncFromServer(true)}
         >
           <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} aria-hidden="true" />
@@ -137,9 +146,10 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       <SettingCard>
         <SwitchRow
           label="Hiển thị trạng thái truy cập"
-          checked={settings.show_online_status}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ show_online_status: v })}
+          checked={effectiveSettings.show_online_status}
+          onChange={(v) =>
+            void applyServerPatch({ show_online_status: v }, { show_online_status: v })
+          }
         />
       </SettingCard>
 
@@ -147,15 +157,15 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       <SettingCard>
         <SwitchRow
           label='Hiển thị trạng thái "Đã xem"'
-          checked={settings.show_seen_status}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ show_seen_status: v })}
+          checked={effectiveSettings.show_seen_status}
+          onChange={(v) => void applyServerPatch({ show_seen_status: v }, { show_seen_status: v })}
         />
         <RowDivider />
         <SwitchRow
           label='Ẩn trạng thái "Đã xem" (cục bộ)'
           desc="Chặn gửi gói xác nhận đã xem đến người khác mà không đổi cài đặt trên máy chủ Zalo."
-          checked={settings.block_seen}
+          checked={effectiveSettings.block_seen}
+          disabled={!effectiveSettings.show_seen_status}
           onChange={(v) => updateSettings({ block_seen: v })}
         />
         <RowDivider />
@@ -195,9 +205,13 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         <SwitchRow
           label="Hiển thị tin nhắn từ người lạ trực tiếp"
           desc="Hiển thị ngay trong danh sách trò chuyện thay vì gom vào tin nhắn chờ."
-          checked={settings.show_stranger_msg_directly}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ show_stranger_msg_directly: v })}
+          checked={effectiveSettings.show_stranger_msg_directly}
+          onChange={(v) =>
+            void applyServerPatch(
+              { show_stranger_msg_directly: v },
+              { show_stranger_msg_directly: v },
+            )
+          }
         />
         <RowDivider />
         <SelectRow
@@ -214,27 +228,24 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         <SwitchRow
           label="Hiển thị mục Trò chuyện lưu trữ"
           desc="Đồng bộ trạng thái lưu trữ hội thoại với tài khoản Zalo."
-          checked={settings.archived_chat_status}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ archived_chat_status: v })}
+          checked={effectiveSettings.archived_chat_status}
+          onChange={(v) =>
+            void applyServerPatch({ archived_chat_status: v }, { archived_chat_status: v })
+          }
         />
         <RowDivider />
         <SwitchRow
           label="Bật tin nhắn nhanh"
           desc="Đồng bộ trạng thái tính năng tin nhắn nhanh với tài khoản Zalo."
-          checked={settings.quick_messages_enabled}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ quick_message_status: v })}
+          checked={effectiveSettings.quick_messages_enabled}
+          onChange={(v) =>
+            void applyServerPatch({ quick_message_status: v }, { quick_messages_enabled: v })
+          }
         />
         <RowDivider />
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-foreground">Mã PIN ẩn trò chuyện</span>
-              <Badge variant={settings.hidden_chat_pin_configured ? "online" : "secondary"}>
-                {settings.hidden_chat_pin_configured ? "Đã bật" : "Chưa đặt"}
-              </Badge>
-            </div>
+            <div className="text-sm text-foreground">Mã PIN ẩn trò chuyện</div>
             <div className="mt-0.5 text-xs text-muted-foreground">
               {settings.hidden_chat_pin_configured
                 ? "Đã thiết lập mã PIN 4 chữ số."
@@ -275,37 +286,39 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         <RowDivider />
         <SwitchRow
           label="Cho phép tìm kiếm qua số điện thoại"
-          checked={settings.allow_search_by_phone}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ allow_search_by_phone: v })}
+          checked={effectiveSettings.allow_search_by_phone}
+          onChange={(v) =>
+            void applyServerPatch({ allow_search_by_phone: v }, { allow_search_by_phone: v })
+          }
         />
         <RowDivider />
         <SwitchRow
           label="Cho phép kết bạn qua mã QR"
-          checked={settings.friend_src_qr}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ friend_src_qr: v })}
+          checked={effectiveSettings.friend_src_qr}
+          onChange={(v) => void applyServerPatch({ friend_src_qr: v }, { friend_src_qr: v })}
         />
         <RowDivider />
         <SwitchRow
           label="Cho phép kết bạn qua nhóm chung"
-          checked={settings.friend_src_group}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ friend_src_group: v })}
+          checked={effectiveSettings.friend_src_group}
+          onChange={(v) => void applyServerPatch({ friend_src_group: v }, { friend_src_group: v })}
         />
         <RowDivider />
         <SwitchRow
           label="Cho phép kết bạn qua danh thiếp"
-          checked={settings.friend_src_card}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ friend_src_card: v })}
+          checked={effectiveSettings.friend_src_card}
+          onChange={(v) => void applyServerPatch({ friend_src_card: v }, { friend_src_card: v })}
         />
         <RowDivider />
         <SwitchRow
           label='Cho phép hiển thị trong mục "Có thể bạn quen"'
-          checked={settings.display_on_recommend_friend}
-          disabled={updatingServer}
-          onChange={(v) => void applyServerPatch({ display_on_recommend_friend: v })}
+          checked={effectiveSettings.display_on_recommend_friend}
+          onChange={(v) =>
+            void applyServerPatch(
+              { display_on_recommend_friend: v },
+              { display_on_recommend_friend: v },
+            )
+          }
         />
       </SettingCard>
 
@@ -313,10 +326,7 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
       <SettingCard>
         <div className="flex min-h-11 items-center justify-between gap-4 px-4 py-3">
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-foreground">Bảo mật hai lớp (2FA)</span>
-              <Badge variant={twoFactorBadgeVariant}>{twoFactorBadgeLabel}</Badge>
-            </div>
+            <div className="text-sm text-foreground">Bảo mật hai lớp (2FA)</div>
             <div className="mt-0.5 text-xs text-muted-foreground">
               Yêu cầu mã OTP xác thực khi đăng nhập trên thiết bị mới.
             </div>
