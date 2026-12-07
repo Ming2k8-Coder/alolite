@@ -1,13 +1,4 @@
-export const TYPING_TTL_MS = 5000;
-
-export interface TypingEntry {
-  senderId: string;
-  expiresAt: number;
-}
-
-export function pruneTypingEntries(entries: readonly TypingEntry[], nowMs: number): TypingEntry[] {
-  return entries.filter((entry) => entry.expiresAt > nowMs);
-}
+import type { TypingEntry } from "@/shared/domain/typing";
 
 export function formatTypingLabel(
   entries: readonly TypingEntry[],

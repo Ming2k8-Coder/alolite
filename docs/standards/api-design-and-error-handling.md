@@ -19,7 +19,7 @@ Local filesystem persistence lives in `crates/alolite-core/src/storage/` and `cr
 - **Every request follows one path.** Build params, apply `ParamCipher v2` (`param_cipher.rs`), compute `signkey` (`crypto.rs`), attach session cookies, and send.
 - **No ad-hoc `reqwest::Client` per call.** Reuse the shared client so cookies and TLS config stay consistent.
 - **Timeouts are explicit.** Set a timeout on every request; avoid unbounded awaits.
-- **Response parsing is strict.** Decode into `serde` structs, not ad-hoc `Value` walks on hot paths.
+- **Response parsing is strict.** Decode HTTP responses and WebSocket payloads into `serde` `*WireData` structs with `#[serde(default)]`, `wire_identity`, and `unwrap_data`, not ad-hoc `Value` walks. Live ephemeral push parsers (such as typing status) must support `act_type` on `601` (`CTRL_PUSH_CTRL`) and exclude offline pull commands (`603` `CTRL_PULL_CTRL`) so reconnect replays never emit stale live state.
 
 ### Response envelope
 

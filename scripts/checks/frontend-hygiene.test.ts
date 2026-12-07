@@ -13,6 +13,8 @@ import {
   evaluateNoDirectIpcInFeatures,
   evaluateNoRadixAsChild,
   evaluateFrontendErrorCodeUsage,
+  evaluateNoHandrolledTypingDots,
+  evaluateNoImmerBulkThreadUpdate,
   evaluateNoRawUiEmojis,
   evaluateNoShadowedGeneratedTypes,
   evaluateSessionResetStoreCoverage,
@@ -452,6 +454,45 @@ describe("poll-retro frontend guardrails", () => {
         "apps/desktop/src/shared/types/ipc.generated.ts",
         bad,
         generated,
+      ),
+    ).toEqual([]);
+  });
+
+  it("evaluateNoImmerBulkThreadUpdate flags Immer draft callbacks in bulk thread actions", () => {
+    const bad = [
+      "    mergeThreadsUpdate: (updates) => {",
+      "      set((draft) => {",
+      "        draft.threads = nextThreads;",
+      "      });",
+      "    },",
+    ].join("\n");
+    const hits = evaluateNoImmerBulkThreadUpdate("apps/desktop/src/stores/use-chat-store.ts", bad);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-immer-bulk-thread-update");
+
+    const ok = [
+      "    mergeThreadsUpdate: (updates) => {",
+      "      set({ threads: nextThreads, threadsById: nextById });",
+      "    },",
+    ].join("\n");
+    expect(
+      evaluateNoImmerBulkThreadUpdate("apps/desktop/src/stores/use-chat-store.ts", ok),
+    ).toEqual([]);
+  });
+
+  it("evaluateNoHandrolledTypingDots flags raw animate-bounce in feature TSX", () => {
+    const bad = '<span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary" />\n';
+    const hits = evaluateNoHandrolledTypingDots(
+      "apps/desktop/src/features/chat/components/chat-area.tsx",
+      bad,
+    );
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.rule).toBe("no-handrolled-typing-dots");
+
+    expect(
+      evaluateNoHandrolledTypingDots(
+        "apps/desktop/src/features/chat/components/chat-area.tsx",
+        "<TypingDots />\n",
       ),
     ).toEqual([]);
   });

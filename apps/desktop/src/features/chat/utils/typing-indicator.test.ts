@@ -1,11 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import {
-  formatTypingLabel,
-  pruneTypingEntries,
-  TYPING_TTL_MS,
-} from "@/features/chat/utils/typing-indicator";
+import { formatTypingLabel } from "@/features/chat/utils/typing-indicator";
 
-describe("typing-indicator helpers (#335)", () => {
+describe("formatTypingLabel (#335)", () => {
   it("formats 1-1 typing indicator concisely", () => {
     expect(formatTypingLabel([], false, () => "Alice")).toBeNull();
     expect(formatTypingLabel([{ senderId: "u1", expiresAt: 10_000 }], false, () => "Alice")).toBe(
@@ -43,15 +39,17 @@ describe("typing-indicator helpers (#335)", () => {
     ).toBe("An, Bình và 2 người khác đang soạn tin...");
   });
 
-  it("prunes expired typing entries using TTL", () => {
-    expect(TYPING_TTL_MS).toBe(5000);
-    const pruned = pruneTypingEntries(
-      [
-        { senderId: "u1", expiresAt: 1000 },
-        { senderId: "u2", expiresAt: 5001 },
-      ],
-      5000,
-    );
-    expect(pruned).toEqual([{ senderId: "u2", expiresAt: 5001 }]);
+  it("deduplicates repeated group senders and falls back when resolved name is blank", () => {
+    expect(
+      formatTypingLabel(
+        [
+          { senderId: "u1", expiresAt: 10_000 },
+          { senderId: "u1", expiresAt: 12_000 },
+          { senderId: "u2", expiresAt: 11_000 },
+        ],
+        true,
+        (id) => (id === "u1" ? "An" : "   "),
+      ),
+    ).toBe("An, Ai đó đang soạn tin...");
   });
 });

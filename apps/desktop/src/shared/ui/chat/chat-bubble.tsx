@@ -88,6 +88,34 @@ const chatBubbleMessageVariants = cva(
   },
 );
 
+export interface TypingDotsProps {
+  className?: string;
+  dotClassName?: string;
+}
+
+export const TypingDots: React.FC<TypingDotsProps> = ({ className, dotClassName }) => (
+  <span className={cn("inline-flex items-center gap-0.5", className)} aria-hidden="true">
+    <span
+      className={cn(
+        "h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:0ms]",
+        dotClassName,
+      )}
+    />
+    <span
+      className={cn(
+        "h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:150ms]",
+        dotClassName,
+      )}
+    />
+    <span
+      className={cn(
+        "h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:300ms]",
+        dotClassName,
+      )}
+    />
+  </span>
+);
+
 export interface ChatBubbleMessageProps
   extends React.HTMLAttributes<HTMLDivElement>, VariantProps<typeof chatBubbleMessageVariants> {
   isLoading?: boolean;
@@ -102,11 +130,7 @@ export const ChatBubbleMessage = forwardRef<HTMLDivElement, ChatBubbleMessagePro
       {...props}
     >
       {isLoading ? (
-        <div className="flex items-center space-x-1.5 py-1">
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.3s]" />
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.15s]" />
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/60" />
-        </div>
+        <TypingDots className="space-x-1.5 py-1" dotClassName="bg-muted-foreground/60" />
       ) : (
         children
       )}

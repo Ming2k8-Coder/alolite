@@ -517,6 +517,9 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
 
     case "SettingsUpdated":
       useSettingsStore.getState().setSettings(event.payload.settings);
+      if (!event.payload.settings.show_typing_indicator) {
+        chat.clearAllTyping();
+      }
       return;
 
     case "NotificationAuthorization":

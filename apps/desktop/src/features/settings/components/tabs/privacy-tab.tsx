@@ -153,6 +153,13 @@ export function PrivacyTab({ settings, updateSettings }: SettingsTabProps) {
         />
         <RowDivider />
         <SwitchRow
+          label='Ẩn trạng thái "Đã xem" (cục bộ)'
+          desc="Chặn gửi gói xác nhận đã xem đến người khác mà không đổi cài đặt trên máy chủ Zalo."
+          checked={settings.block_seen}
+          onChange={(v) => updateSettings({ block_seen: v })}
+        />
+        <RowDivider />
+        <SwitchRow
           label='Ẩn trạng thái "Đang soạn tin"'
           desc="Chặn gửi gói typing đến người khác (cục bộ)."
           checked={settings.block_typing}

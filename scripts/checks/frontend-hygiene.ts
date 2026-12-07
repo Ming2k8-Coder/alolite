@@ -1095,3 +1095,91 @@ export function checkNoShadowedGeneratedTypes(repoRoot: string): ArchitectureVio
   }
   return violations;
 }
+
+const BULK_THREAD_ACTIONS = [
+  "hydrateBootstrap",
+  "setThreads",
+  "mergeThreadsUpdate",
+  "applyThreadSettings",
+] as const;
+
+export function evaluateNoImmerBulkThreadUpdate(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (!normalized.endsWith("stores/use-chat-store.ts")) return [];
+  const violations: ArchitectureViolation[] = [];
+  const stripped = stripCommentsPreservingLines(source);
+  const lines = stripped.split(/\r?\n/);
+
+  for (const action of BULK_THREAD_ACTIONS) {
+    const startRe = new RegExp(`^\\s{4}${action}:\\s*\\(`);
+    const startIdx = lines.findIndex((line) => startRe.test(line));
+    if (startIdx === -1) continue;
+    let endIdx = lines.length;
+    for (let i = startIdx + 1; i < lines.length; i += 1) {
+      if (/^\s{4}[a-zA-Z_][a-zA-Z0-9_]*:\s*\(/.test(lines[i] ?? "")) {
+        endIdx = i;
+        break;
+      }
+    }
+    for (let i = startIdx; i < endIdx; i += 1) {
+      const line = lines[i] ?? "";
+      if (/\bset\s*\(\s*\(\s*(?:draft|state)\s*\)\s*=>/.test(line)) {
+        violations.push({
+          rule: "no-immer-bulk-thread-update",
+          location: `${normalized}:${i + 1}`,
+          message: `\`${action}\` must call plain \`set({ ... })\` to bypass Immer draft traversal on bulk \`threads\` / \`threadsById\` updates (\`UI-3\`).`,
+        });
+      }
+    }
+  }
+  return violations;
+}
+
+export function checkNoImmerBulkThreadUpdate(repoRoot: string): ArchitectureViolation[] {
+  const filePath = path.join(repoRoot, "apps/desktop/src/stores/use-chat-store.ts");
+  if (!existsSync(filePath)) return [];
+  const rel = path.relative(repoRoot, filePath);
+  return evaluateNoImmerBulkThreadUpdate(rel, readFileSync(filePath, "utf8"));
+}
+
+const ANIMATE_BOUNCE_RE = /\banimate-bounce\b/;
+
+export function evaluateNoHandrolledTypingDots(
+  relPath: string,
+  source: string,
+): ArchitectureViolation[] {
+  const normalized = relPath.replaceAll("\\", "/");
+  if (!normalized.endsWith(".tsx") || /\.(test|spec)\.tsx$/i.test(normalized)) {
+    return [];
+  }
+  const violations: ArchitectureViolation[] = [];
+  const lines = stripCommentsPreservingLines(source).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (ANIMATE_BOUNCE_RE.test(lines[i] ?? "")) {
+      violations.push({
+        rule: "no-handrolled-typing-dots",
+        location: `${normalized}:${i + 1}`,
+        message:
+          "Do not hand-roll `animate-bounce` dot markup in `features/`; compose `<TypingDots />` from `@/shared/ui/chat/chat-bubble` (`UI-2`).",
+      });
+    }
+  }
+  return violations;
+}
+
+export function checkNoHandrolledTypingDots(repoRoot: string): ArchitectureViolation[] {
+  const featuresDir = path.join(repoRoot, "apps/desktop/src/features");
+  if (!existsSync(featuresDir)) return [];
+  const violations: ArchitectureViolation[] = [];
+  for (const filePath of walkFiles(
+    featuresDir,
+    (p) => p.endsWith(".tsx") && !/\.(test|spec)\.tsx$/i.test(p),
+  )) {
+    const rel = path.relative(repoRoot, filePath);
+    violations.push(...evaluateNoHandrolledTypingDots(rel, readFileSync(filePath, "utf8")));
+  }
+  return violations;
+}
