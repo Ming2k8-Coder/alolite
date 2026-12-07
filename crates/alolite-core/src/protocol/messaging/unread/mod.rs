@@ -8,7 +8,8 @@ pub mod typing;
 pub use delivery::{parse_delivery_status_events, IncomingDeliveryUpdate};
 pub use marks::{
     fetch_manual_unread_marks, merge_manual_unread_marks, merge_reaction_read_points,
-    merge_read_points, parse_manual_unread_marks, send_seen_v2, set_unread_mark, ManualUnreadMark,
+    merge_read_points, parse_manual_unread_marks, send_delivered_v2_with_meta, send_seen_v2,
+    send_seen_v2_with_meta, set_unread_mark, ManualUnreadMark, SeenMessageMeta,
 };
 pub use mentions::{
     classify_message_mention, detect_message_mention, MentionDetection, MENTION_ALL_ID,

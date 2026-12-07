@@ -164,23 +164,56 @@ pub fn parse_typing_events(
         return Vec::new();
     }
 
+    let decoded_node = if data_node.is_string() {
+        Some(parse_typing_data_value(Some(data_node)))
+    } else {
+        None
+    };
+    let effective_node = decoded_node
+        .as_ref()
+        .filter(|v| !v.is_null())
+        .unwrap_or(data_node);
+
     let has_direct_action = ["act", "action", "type", "act_type"]
         .iter()
-        .any(|key| data_node.get(*key).is_some());
-    let root = if has_direct_action {
-        data_node
+        .any(|key| effective_node.get(*key).is_some());
+    let unwrapped = if has_direct_action {
+        effective_node
     } else {
-        unwrap_data(data_node)
+        unwrap_data(effective_node)
     };
+    let decoded_unwrapped = if unwrapped.is_string() {
+        Some(parse_typing_data_value(Some(unwrapped)))
+    } else {
+        None
+    };
+    let root = decoded_unwrapped
+        .as_ref()
+        .filter(|v| !v.is_null())
+        .unwrap_or(unwrapped);
+
     let mut out = Vec::new();
     collect_actions(cmd, root, self_uin, &mut out);
 
     for item in crate::protocol::wire::iter_control_items(root) {
-        if item.get("actions").and_then(Value::as_array).is_some() {
-            if !std::ptr::eq(item, root) {
-                collect_actions(cmd, item, self_uin, &mut out);
+        let decoded_item = if item.is_string() {
+            Some(parse_typing_data_value(Some(item)))
+        } else {
+            None
+        };
+        let effective_item = decoded_item
+            .as_ref()
+            .filter(|v| !v.is_null())
+            .unwrap_or(item);
+        if effective_item
+            .get("actions")
+            .and_then(Value::as_array)
+            .is_some()
+        {
+            if !std::ptr::eq(effective_item, root) {
+                collect_actions(cmd, effective_item, self_uin, &mut out);
             }
-        } else if let Some(ev) = parse_single_typing_item(cmd, item, self_uin) {
+        } else if let Some(ev) = parse_single_typing_item(cmd, effective_item, self_uin) {
             out.push(ev);
         }
     }
@@ -390,6 +423,23 @@ mod tests {
             vec![IncomingTypingEvent {
                 thread_id: "6001".into(),
                 sender_id: "6001".into(),
+                is_group: false,
+                is_typing: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_ctrl_action_602_when_data_node_is_json_string() {
+        let payload = Value::String(
+            r#"{"actions":[{"act_type":"typing","act":"typing","data":"\"uid\":\"2001\",\"ts\":\"1700000000\",\"isPC\":1"}]}"#
+                .to_string(),
+        );
+        assert_eq!(
+            parse_typing_events(ws::CTRL_ACTION, &payload, "9999"),
+            vec![IncomingTypingEvent {
+                thread_id: "2001".into(),
+                sender_id: "2001".into(),
                 is_group: false,
                 is_typing: true,
             }]

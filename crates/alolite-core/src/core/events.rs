@@ -151,6 +151,8 @@ pub enum CoreEvent {
         thread_id: String,
         msg_id: String,
         delivery: crate::protocol::messaging::DeliveryState,
+        seen_uids: Vec<String>,
+        delivered_uids: Vec<String>,
     },
     /// Host-internal read/unread state change emitted on `send_seen`, `mark_thread_unread`,
     /// or `mark_thread_read_local` so desktop tray and notification trackers stay in sync.

@@ -265,7 +265,13 @@ describe("useChatStore & core-event-router typing lifecycle (#335)", () => {
 
     dispatchCoreEvent({
       type: "MessageDeliveryUpdated",
-      payload: { thread_id: "u1", msg_id: "200", delivery: "Delivered" },
+      payload: {
+        thread_id: "u1",
+        msg_id: "200",
+        delivery: "Delivered",
+        seen_uids: [],
+        delivered_uids: ["u1"],
+      },
     });
     expect(useChatStore.getState().threadsById.u1?.messages.map((m) => m.delivery)).toEqual([
       "Delivered",
@@ -274,16 +280,58 @@ describe("useChatStore & core-event-router typing lifecycle (#335)", () => {
 
     dispatchCoreEvent({
       type: "MessageDeliveryUpdated",
-      payload: { thread_id: "u1", msg_id: "100", delivery: "Read" },
+      payload: {
+        thread_id: "u1",
+        msg_id: "100",
+        delivery: "Read",
+        seen_uids: ["u1"],
+        delivered_uids: [],
+      },
     });
     expect(useChatStore.getState().threadsById.u1?.messages.map((m) => m.delivery)).toEqual([
       "Read",
       "Delivered",
     ]);
+    expect(useChatStore.getState().seenByThread.u1).toEqual({ msgId: "100", uids: ["u1"] });
 
     useChatStore
       .getState()
       .mergeThreadsUpdate([makeThread("u1", false, [makeMessage("100", "9999", true)])]);
     expect(useChatStore.getState().threadsById.u1?.messages[0]?.delivery).toBe("Read");
+  });
+
+  it("accumulates group seen_uids on the latest read message", () => {
+    useAuthStore.setState({ loggedIn: true, uin: "9999", displayName: "Me" });
+    useChatStore
+      .getState()
+      .setThreads([makeThread("g777", true, [makeMessage("500", "9999", true)])]);
+    dispatchCoreEvent({
+      type: "MessageDeliveryUpdated",
+      payload: {
+        thread_id: "g777",
+        msg_id: "500",
+        delivery: "Read",
+        seen_uids: ["3001"],
+        delivered_uids: [],
+      },
+    });
+    dispatchCoreEvent({
+      type: "MessageDeliveryUpdated",
+      payload: {
+        thread_id: "g777",
+        msg_id: "500",
+        delivery: "Read",
+        seen_uids: ["3002", "3001"],
+        delivered_uids: [],
+      },
+    });
+    expect(useChatStore.getState().seenByThread.g777).toEqual({
+      msgId: "500",
+      uids: ["3001", "3002"],
+    });
+    expect(useChatStore.getState().memberDeliveryByThread.g777).toEqual({
+      "3001": { seenMsgId: "500", deliveredMsgId: "500" },
+      "3002": { seenMsgId: "500", deliveredMsgId: "500" },
+    });
   });
 });
