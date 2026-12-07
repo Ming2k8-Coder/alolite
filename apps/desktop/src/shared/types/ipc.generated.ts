@@ -672,6 +672,10 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	sender_id: string,
 	is_group: boolean,
 	is_typing: boolean,
+} } | { type: "MessageDeliveryUpdated"; payload: {
+	thread_id: string,
+	msg_id: string,
+	delivery: DeliveryState,
 } } | { type: "MessageSent"; payload: {
 	client_message_id: string,
 	thread_id: string,

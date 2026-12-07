@@ -8,6 +8,7 @@ import { readThreadDrafts, writeThreadDrafts } from "@/shared/lib/thread-drafts-
 import {
   formatThreadMessagePreview,
   hasOriginalMessageContent,
+  mergeDeliveryState,
   RECALLED_PLACEHOLDER,
 } from "@/shared/domain/messages";
 import { create } from "zustand";
@@ -39,6 +40,7 @@ import type {
   ConversationLabel,
   ConversationLabelsSnapshot,
   CoreEventDto,
+  DeliveryState,
   PinnedPackMeta,
   Thread,
 } from "@/shared/types/ipc.generated";
@@ -155,6 +157,7 @@ export interface ChatStoreState {
 
   mergeThreadsUpdate: (updates: Thread[]) => void;
   reconcileSentMessageInThread: (threadId: string, msg: ChatMessage) => void;
+  updateMessageDelivery: (threadId: string, msgId: string, delivery: DeliveryState) => void;
   reactToMessage: (
     threadId: string,
     msgId: string | null | undefined,
@@ -675,6 +678,31 @@ export const useChatStore = create<ChatStoreState>()(
           syncThreadsIndex(state);
         }
       }),
+
+    updateMessageDelivery: (threadId, msgId, delivery) => {
+      if (!threadId || !msgId) return;
+      set((state) => {
+        const thread = state.threads.find((t) => t.id === threadId);
+        if (!thread) return;
+        const advanceWatermark = delivery === "Delivered" || delivery === "Read";
+        let changed = false;
+        for (const m of thread.messages) {
+          if (!m.is_outgoing) continue;
+          const exactMatch = m.id === msgId || m.client_message_id === msgId;
+          const cmp = advanceWatermark && m.id ? compareNumericIds(m.id, msgId) : null;
+          const watermarkMatch = cmp !== null && cmp <= 0;
+          if (!exactMatch && !watermarkMatch) continue;
+          const next = mergeDeliveryState(m.delivery, delivery);
+          if (next !== m.delivery) {
+            m.delivery = next;
+            changed = true;
+          }
+        }
+        if (changed) {
+          syncThreadsIndex(state);
+        }
+      });
+    },
 
     reactToMessage: (threadId, msgId, ts, reaction, revert = false) =>
       set((state) => {

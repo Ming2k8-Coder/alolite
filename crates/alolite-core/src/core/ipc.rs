@@ -160,6 +160,11 @@ pub enum CoreEventDto {
         is_group: bool,
         is_typing: bool,
     },
+    MessageDeliveryUpdated {
+        thread_id: String,
+        msg_id: String,
+        delivery: crate::protocol::messaging::DeliveryState,
+    },
     MessageSent {
         client_message_id: String,
         thread_id: String,
@@ -485,6 +490,15 @@ impl From<CoreEvent> for CoreEventDto {
                 sender_id,
                 is_group,
                 is_typing,
+            },
+            CoreEvent::MessageDeliveryUpdated {
+                thread_id,
+                msg_id,
+                delivery,
+            } => Self::MessageDeliveryUpdated {
+                thread_id,
+                msg_id,
+                delivery,
             },
             CoreEvent::ThreadsUpdated(threads) | CoreEvent::WsMessagesReceived(threads) => {
                 Self::ThreadsUpdated { threads }

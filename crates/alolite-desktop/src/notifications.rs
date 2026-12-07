@@ -285,6 +285,7 @@ impl NotificationController {
             CoreEvent::CallAudioLevels { .. }
                 | CoreEvent::StickerImageReady { .. }
                 | CoreEvent::TypingStatusReceived { .. }
+                | CoreEvent::MessageDeliveryUpdated { .. }
         ) {
             return;
         }

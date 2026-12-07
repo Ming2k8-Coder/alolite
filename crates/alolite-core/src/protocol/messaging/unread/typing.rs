@@ -50,8 +50,9 @@ impl TypingPayloadWireData {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct TypingItemWireData {
-    #[serde(alias = "act", alias = "action", alias = "type", alias = "act_type")]
+    #[serde(alias = "act", alias = "action", alias = "type")]
     act: Option<String>,
+    act_type: Option<String>,
     data: Option<Value>,
     #[serde(flatten)]
     fields: TypingPayloadWireData,
@@ -60,8 +61,26 @@ struct TypingItemWireData {
 fn is_live_typing_cmd(cmd: u16) -> bool {
     matches!(
         cmd,
-        ws::PUSH_STATUS_1_1 | ws::PUSH_STATUS_GROUP | ws::CTRL_PUSH_CTRL
+        ws::PUSH_STATUS_1_1 | ws::PUSH_STATUS_GROUP | ws::CTRL_PUSH_CTRL | ws::CTRL_ACTION
     )
+}
+
+fn parse_typing_data_value(raw: Option<&Value>) -> Value {
+    let parsed = parse_control_data(raw);
+    if parsed.is_object() {
+        return parsed;
+    }
+    if let Some(text) = raw.and_then(Value::as_str) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+            if let Ok(wrapped) = serde_json::from_str::<Value>(&format!("{{{trimmed}}}")) {
+                if wrapped.is_object() {
+                    return wrapped;
+                }
+            }
+        }
+    }
+    Value::Null
 }
 
 fn parse_single_typing_item(cmd: u16, item: &Value, self_uin: &str) -> Option<IncomingTypingEvent> {
@@ -72,8 +91,14 @@ fn parse_single_typing_item(cmd: u16, item: &Value, self_uin: &str) -> Option<In
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
+    let act_type_lower = wire
+        .act_type
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
 
-    let nested_val = parse_control_data(wire.data.as_ref());
+    let nested_val = parse_typing_data_value(wire.data.as_ref());
     let nested = if nested_val.is_object() {
         TypingPayloadWireData::from_value(&nested_val)
     } else {
@@ -84,9 +109,13 @@ fn parse_single_typing_item(cmd: u16, item: &Value, self_uin: &str) -> Option<In
         .explicit_typing()
         .or_else(|| wire.fields.explicit_typing());
 
-    let is_typing_act = matches!(act_lower.as_str(), "typing" | "typing_group" | "is_typing");
+    let is_typing_act = matches!(
+        act_lower.as_str(),
+        "typing" | "gtyping" | "typing_group" | "is_typing"
+    ) || act_type_lower == "typing";
     let implicit_push_typing = matches!(cmd, ws::PUSH_STATUS_1_1 | ws::PUSH_STATUS_GROUP)
         && act_lower.is_empty()
+        && act_type_lower.is_empty()
         && explicit_typing.is_some();
     if !is_typing_act && !implicit_push_typing {
         return None;
@@ -98,9 +127,11 @@ fn parse_single_typing_item(cmd: u16, item: &Value, self_uin: &str) -> Option<In
     }
 
     let gid = nested.group_id().or_else(|| wire.fields.group_id());
+    let is_group_hint =
+        cmd == ws::PUSH_STATUS_GROUP || act_lower == "gtyping" || act_lower == "typing_group";
     let (thread_id, is_group) = if let Some(gid) = gid {
         (format!("g{}", strip_group_prefix(&gid)), true)
-    } else if cmd == ws::PUSH_STATUS_GROUP || act_lower == "typing_group" {
+    } else if is_group_hint {
         return None;
     } else {
         (sender_id.clone(), false)
@@ -162,6 +193,41 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn parses_ctrl_action_602_when_data_is_braceless_json_for_1_1_and_group() {
+        let payload = json!({
+            "actions": [
+                {
+                    "act_type": "typing",
+                    "act": "typing",
+                    "data": "\"uid\":\"2001\",\"ts\":\"1700000000\",\"isPC\":1"
+                },
+                {
+                    "act_type": "typing",
+                    "act": "gtyping",
+                    "data": "\"uid\":\"3001\",\"gid\":\"88888\",\"ts\":\"1700000001\",\"isPC\":0"
+                }
+            ]
+        });
+        assert_eq!(
+            parse_typing_events(ws::CTRL_ACTION, &payload, "9999"),
+            vec![
+                IncomingTypingEvent {
+                    thread_id: "2001".into(),
+                    sender_id: "2001".into(),
+                    is_group: false,
+                    is_typing: true,
+                },
+                IncomingTypingEvent {
+                    thread_id: "g88888".into(),
+                    sender_id: "3001".into(),
+                    is_group: true,
+                    is_typing: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn parses_one_to_one_typing_when_push_status_1_1_has_action() {
         let payload = json!({
             "actions": [
@@ -215,15 +281,15 @@ mod tests {
         let push_group_payload = json!({
             "actions": [
                 { "act": "typing", "data": { "uid": "3001" } },
-                { "act": "typing_group", "data": { "uid": "3002" } }
+                { "act": "gtyping", "data": { "uid": "3002" } }
             ]
         });
         assert!(parse_typing_events(ws::PUSH_STATUS_GROUP, &push_group_payload, "9999").is_empty());
 
         let ctrl_group_payload = json!({
-            "actions": [{ "act": "typing_group", "data": { "uid": "3002" } }]
+            "actions": [{ "act_type": "typing", "act": "gtyping", "data": "\"uid\":\"3002\"" }]
         });
-        assert!(parse_typing_events(ws::CTRL_PUSH_CTRL, &ctrl_group_payload, "9999").is_empty());
+        assert!(parse_typing_events(ws::CTRL_ACTION, &ctrl_group_payload, "9999").is_empty());
     }
 
     #[test]
@@ -290,7 +356,6 @@ mod tests {
             "actions": [{ "act": "typing", "data": { "uid": "2001" } }]
         });
         assert!(parse_typing_events(ws::CTRL_PULL_CTRL, &payload, "9999").is_empty());
-        assert!(parse_typing_events(ws::CTRL_ACTION, &payload, "9999").is_empty());
         assert!(parse_typing_events(ws::PUSH_MSG_1_1, &payload, "9999").is_empty());
     }
 

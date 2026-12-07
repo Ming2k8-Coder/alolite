@@ -253,8 +253,12 @@ describe("chat message utils", () => {
       label: "· Đã xem",
       emphasized: true,
     });
-    expect(resolveDeliveryLabel({ is_outgoing: true, delivery: "Delivered" })).toEqual({
+    expect(resolveDeliveryLabel({ is_outgoing: true, delivery: "ServerAccepted" })).toEqual({
       label: "· Đã gửi",
+      emphasized: false,
+    });
+    expect(resolveDeliveryLabel({ is_outgoing: true, delivery: "Delivered" })).toEqual({
+      label: "· Đã nhận",
       emphasized: false,
     });
   });
