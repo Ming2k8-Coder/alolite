@@ -298,9 +298,10 @@ impl MessageStore {
             let stored_unread = unreads.get(&st.thread_id).cloned().unwrap_or_default();
             let st_is_group = st.is_group
                 || st.thread_id.starts_with("group_")
-                || (st.thread_id.starts_with('g')
-                    && st.thread_id.len() > 2
-                    && st.thread_id[1..].chars().all(|c| c.is_ascii_digit()));
+                || st
+                    .thread_id
+                    .strip_prefix('g')
+                    .is_some_and(|rest| rest.len() > 1 && rest.chars().all(|c| c.is_ascii_digit()));
             if let Some(existing) = threads.iter_mut().find(|t| {
                 t.id == st.thread_id
                     || (st_is_group

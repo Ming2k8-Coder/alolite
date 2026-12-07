@@ -948,7 +948,8 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
 
 fn is_group_prefixed_id(s: &str) -> bool {
     s.starts_with("group_")
-        || (s.starts_with('g') && s.len() > 2 && s[1..].chars().all(|c| c.is_ascii_digit()))
+        || s.strip_prefix('g')
+            .is_some_and(|rest| rest.len() > 1 && rest.chars().all(|c| c.is_ascii_digit()))
 }
 
 pub(super) fn extract_message_thread_id_ext(

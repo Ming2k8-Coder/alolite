@@ -1035,10 +1035,13 @@ impl CoreEngine {
         let clean = crate::protocol::wire::strip_group_prefix(group_id).to_string();
         let canonical_id = format!("g{clean}");
         let aliases = vec![canonical_id.clone(), clean];
-        let _ = self
+        if let Err(err) = self
             .store
             .delete_thread_for(uin, epoch, aliases.clone())
-            .await;
+            .await
+        {
+            crate::logger::log_error("core::groups", &err.to_string());
+        }
         self.emit(CoreEvent::ThreadDeleted {
             thread_id: canonical_id,
             aliases,
@@ -1049,8 +1052,11 @@ impl CoreEngine {
         let s = self.session_snapshot();
         let clean = crate::protocol::wire::strip_group_prefix(group_id);
         let canonical_id = format!("g{clean}");
-        if let Ok((_, rem_ids)) =
-            crate::protocol::social::groups::fetch_group_profiles(&s, &[canonical_id.clone()]).await
+        if let Ok((_, rem_ids)) = crate::protocol::social::groups::fetch_group_profiles(
+            &s,
+            std::slice::from_ref(&canonical_id),
+        )
+        .await
         {
             if rem_ids.contains(&canonical_id) || rem_ids.contains(clean) {
                 let uin = self.store.active_uin();
@@ -1124,10 +1130,13 @@ impl CoreEngine {
                 .retain(|id| id != &member_id);
             let uin = self.store.active_uin();
             let epoch = self.store.current_epoch();
-            let _ = self
+            if let Err(err) = self
                 .store
                 .persist_single_thread_for(&uin, epoch, existing)
-                .await;
+                .await
+            {
+                crate::logger::log_error("core::groups", &err.to_string());
+            }
         }
         self.refresh_group_thread(&group_id).await;
         self.emit(CoreEvent::StatusUpdate(
@@ -1218,10 +1227,13 @@ impl CoreEngine {
         let uin = self.store.active_uin();
         let epoch = self.store.current_epoch();
         let aliases = vec![canonical_id.clone(), clean];
-        let _ = self
+        if let Err(err) = self
             .store
             .delete_thread_for(&uin, epoch, aliases.clone())
-            .await;
+            .await
+        {
+            crate::logger::log_error("core::groups", &err.to_string());
+        }
         self.emit(CoreEvent::ThreadDeleted {
             thread_id: canonical_id,
             aliases,
@@ -1238,10 +1250,13 @@ impl CoreEngine {
         let uin = self.store.active_uin();
         let epoch = self.store.current_epoch();
         let aliases = vec![canonical_id.clone(), clean];
-        let _ = self
+        if let Err(err) = self
             .store
             .delete_thread_for(&uin, epoch, aliases.clone())
-            .await;
+            .await
+        {
+            crate::logger::log_error("core::groups", &err.to_string());
+        }
         self.emit(CoreEvent::ThreadDeleted {
             thread_id: canonical_id,
             aliases,
