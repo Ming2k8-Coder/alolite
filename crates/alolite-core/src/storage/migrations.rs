@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 
 use super::db::with_immediate_tx_on_conn;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 9;
+pub const CURRENT_SCHEMA_VERSION: i64 = 10;
 
 pub(crate) fn check_supported_schema_version(user_version: i64) -> Result<()> {
     if user_version > CURRENT_SCHEMA_VERSION {
@@ -67,6 +67,9 @@ pub(crate) fn bootstrap_and_migrate(conn: &Connection) -> Result<()> {
     }
     if user_version < 9 {
         migrate_v9(conn)?;
+    }
+    if user_version < 10 {
+        migrate_v10(conn)?;
     }
     Ok(())
 }
@@ -283,6 +286,22 @@ fn migrate_v9(conn: &Connection) -> Result<()> {
             conn.execute_batch("ALTER TABLE threads ADD COLUMN last_seen_react_id TEXT;")?;
         }
         conn.execute_batch("PRAGMA user_version = 9;")?;
+        Ok(())
+    })
+}
+
+fn migrate_v10(conn: &Connection) -> Result<()> {
+    let existing_cols = table_columns(conn, "threads")?;
+    with_immediate_tx_on_conn(conn, |conn| {
+        for (col, def) in [
+            ("delivered_msg_id", "TEXT NOT NULL DEFAULT ''"),
+            ("read_msg_id", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            if !existing_cols.contains(col) {
+                conn.execute_batch(&format!("ALTER TABLE threads ADD COLUMN {col} {def};"))?;
+            }
+        }
+        conn.execute_batch("PRAGMA user_version = 10;")?;
         Ok(())
     })
 }
@@ -663,7 +682,7 @@ mod tests {
             .conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(ver, 9);
+        assert_eq!(ver, CURRENT_SCHEMA_VERSION);
 
         store.mark_thread_reactions_seen("t_v8", "500").unwrap();
         store.mark_thread_reactions_seen("t_v8", "400").unwrap();

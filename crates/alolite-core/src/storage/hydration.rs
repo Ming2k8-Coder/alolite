@@ -1,7 +1,7 @@
 use anyhow::Result;
 use rusqlite::params;
 
-use crate::protocol::messaging::model::MessageKind;
+use crate::protocol::messaging::model::{DeliveryState, MessageKind};
 use crate::protocol::messaging::threads::{
     deduplicate_threads, is_generic_thread_name, ChatMessage, Thread, RECALLED_PLACEHOLDER,
 };
@@ -288,6 +288,7 @@ impl MessageStore {
         deduplicate_threads(threads, None);
 
         let unreads = self.load_thread_unreads().unwrap_or_default();
+        let delivery_watermarks = self.load_delivery_watermarks().unwrap_or_default();
         let archived_ids = self.load_archived_thread_ids().unwrap_or_default();
         let stored_threads = self.all_threads().unwrap_or_default();
         for st in stored_threads {
@@ -295,9 +296,14 @@ impl MessageStore {
                 continue;
             }
             let stored_unread = unreads.get(&st.thread_id).cloned().unwrap_or_default();
+            let st_is_group = st.is_group
+                || st.thread_id.starts_with("group_")
+                || (st.thread_id.starts_with('g')
+                    && st.thread_id.len() > 2
+                    && st.thread_id[1..].chars().all(|c| c.is_ascii_digit()));
             if let Some(existing) = threads.iter_mut().find(|t| {
                 t.id == st.thread_id
-                    || (st.is_group
+                    || (st_is_group
                         && t.is_group
                         && strip_group_prefix(&t.id) == strip_group_prefix(&st.thread_id))
             }) {
@@ -307,13 +313,13 @@ impl MessageStore {
                 {
                     existing.name = st.name;
                 }
-                existing.is_group = existing.is_group || st.is_group;
+                existing.is_group = existing.is_group || st_is_group;
                 merge_unread_monotonic(&mut existing.unread, &stored_unread);
                 existing.presentation.muted = existing.unread.is_muted();
                 if !existing.presentation.hidden && archived_ids.contains(&st.thread_id) {
                     existing.presentation.archived = true;
                 }
-            } else if !st.is_group
+            } else if !st_is_group
                 && st.name.contains("Cloud của tôi")
                 && threads
                     .iter()
@@ -334,7 +340,11 @@ impl MessageStore {
                     presentation: Default::default(),
                     unread: stored_unread,
                     id: st.thread_id.clone(),
-                    name: if st.name.is_empty() {
+                    name: if st_is_group
+                        && (st.name.is_empty() || st.name.starts_with("Người dùng g"))
+                    {
+                        format!("Nhóm {}", strip_group_prefix(&st.thread_id))
+                    } else if st.name.is_empty() {
                         format!("Người dùng {}", st.thread_id)
                     } else {
                         st.name
@@ -343,7 +353,7 @@ impl MessageStore {
                     time: String::new(),
                     avatar: None,
                     phone: None,
-                    is_group: st.is_group,
+                    is_group: st_is_group,
                     messages: Vec::new(),
                     pinned_messages: Vec::new(),
                 };
@@ -393,6 +403,9 @@ impl MessageStore {
                 }
             }
             if !t.messages.is_empty() {
+                if let Some((delivered_id, read_id)) = delivery_watermarks.get(&t.id) {
+                    apply_delivery_watermarks(&mut t.messages, delivered_id, read_id);
+                }
                 sort_messages_by_ts(&mut t.messages);
                 sync_thread_summary(t, SummarySyncMode::Hydrate);
             }
@@ -425,6 +438,10 @@ impl MessageStore {
             .into_iter()
             .map(stored_message_to_chat_message)
             .collect();
+        if let Ok(Some((delivered_id, read_id))) = self.load_delivery_watermark_single(resolved_id)
+        {
+            apply_delivery_watermarks(&mut messages, &delivered_id, &read_id);
+        }
         sort_messages_by_ts(&mut messages);
 
         let resolved_is_group = stored_meta
@@ -456,6 +473,24 @@ impl MessageStore {
             sync_thread_summary(&mut thread, SummarySyncMode::Hydrate);
         }
         Ok((thread, page.has_more, page.next_cursor))
+    }
+}
+
+fn apply_delivery_watermarks(messages: &mut [ChatMessage], delivered_id: &str, read_id: &str) {
+    if delivered_id.is_empty() && read_id.is_empty() {
+        return;
+    }
+    for m in messages.iter_mut() {
+        if !m.is_outgoing || m.id.is_empty() {
+            continue;
+        }
+        if !read_id.is_empty() && compare_ids(&m.id, read_id).is_some_and(|ord| ord.is_le()) {
+            m.delivery = m.delivery.merge(DeliveryState::Read);
+        } else if !delivered_id.is_empty()
+            && compare_ids(&m.id, delivered_id).is_some_and(|ord| ord.is_le())
+        {
+            m.delivery = m.delivery.merge(DeliveryState::Delivered);
+        }
     }
 }
 
@@ -561,5 +596,63 @@ mod tests {
         let mut after_older: Vec<Thread> = Vec::new();
         store.hydrate_threads(&mut after_older, 20).unwrap();
         assert_eq!(after_older[0].unread.last_seen_id.as_deref(), Some("105")); // (INV-6)
+    }
+
+    #[test]
+    fn delivery_watermarks_survive_hydrate_and_page_loads_monotonically() {
+        let mut store = MessageStore::open(":memory:").unwrap();
+        store
+            .upsert_thread(&StoredThread {
+                thread_id: "u_20".into(),
+                name: "Bob".into(),
+                is_group: false,
+                last_ts: 1700000300,
+            })
+            .unwrap();
+        for (id, ts, is_outgoing) in [
+            ("100", 1700000100, true),
+            ("105", 1700000200, false),
+            ("110", 1700000300, true),
+        ] {
+            store
+                .upsert_message(&StoredMessage {
+                    msg_id: id.into(),
+                    thread_id: "u_20".into(),
+                    sender_id: if is_outgoing { "9999" } else { "u_20" }.into(),
+                    sender_name: "User".into(),
+                    text: format!("msg {id}"),
+                    msg_type: "chat.text".into(),
+                    ts,
+                    is_outgoing,
+                    raw_json: String::new(),
+                    is_recalled: false,
+                })
+                .unwrap();
+        }
+
+        assert!(store
+            .update_delivery_watermark("u_20", "110", DeliveryState::Delivered)
+            .unwrap());
+        assert!(store
+            .update_delivery_watermark("u_20", "100", DeliveryState::Read)
+            .unwrap());
+        // Older Delivered watermark must not regress Read or overwrite newer Delivered.
+        assert!(!store
+            .update_delivery_watermark("u_20", "95", DeliveryState::Read)
+            .unwrap());
+
+        let mut threads = Vec::new();
+        store.hydrate_threads(&mut threads, 20).unwrap();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].messages[0].delivery, DeliveryState::Read);
+        assert_eq!(threads[0].messages[1].delivery, DeliveryState::Unknown);
+        assert_eq!(threads[0].messages[2].delivery, DeliveryState::Delivered);
+
+        let (page_thread, _, _) = store
+            .hydrate_thread_page_readonly("u_20", false, None, 20)
+            .unwrap();
+        assert_eq!(page_thread.messages[0].delivery, DeliveryState::Read);
+        assert_eq!(page_thread.messages[1].delivery, DeliveryState::Unknown);
+        assert_eq!(page_thread.messages[2].delivery, DeliveryState::Delivered);
     }
 }

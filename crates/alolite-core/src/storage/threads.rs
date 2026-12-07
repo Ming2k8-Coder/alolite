@@ -1,3 +1,5 @@
+use crate::protocol::messaging::model::DeliveryState;
+use crate::protocol::messaging::unread::compare_ids;
 use crate::protocol::messaging::RecallPolicy;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -85,6 +87,16 @@ static FIND_THREAD_META_ALIAS_SQL: LazyLock<String> = LazyLock::new(|| {
         StoredThread::SELECT_COLS
     )
 });
+
+fn is_newer_watermark(candidate: &str, current: &str) -> bool {
+    if candidate.is_empty() {
+        return false;
+    }
+    if current.is_empty() {
+        return true;
+    }
+    compare_ids(candidate, current).is_some_and(|ord| ord.is_gt())
+}
 
 fn map_unread_state_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<UnreadState> {
     let last_seen_id: Option<String> = row.get(offset)?;
@@ -292,6 +304,104 @@ impl MessageStore {
         stmt.query_row(params![thread_id], |row| map_unread_state_row(row, 0))
             .optional()
             .map_err(Into::into)
+    }
+
+    pub(crate) fn load_delivery_watermarks(&self) -> Result<HashMap<String, (String, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT thread_id, delivered_msg_id, read_msg_id
+             FROM threads
+             WHERE delivered_msg_id <> '' OR read_msg_id <> ''",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (
+                    row.get::<_, String>(1).unwrap_or_default(),
+                    row.get::<_, String>(2).unwrap_or_default(),
+                ),
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (tid, pair) = row?;
+            out.insert(tid, pair);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn load_delivery_watermark_single(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<(String, String)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT delivered_msg_id, read_msg_id FROM threads WHERE thread_id = ?1",
+        )?;
+        stmt.query_row(params![thread_id], |row| {
+            Ok((
+                row.get::<_, String>(0).unwrap_or_default(),
+                row.get::<_, String>(1).unwrap_or_default(),
+            ))
+        })
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn update_delivery_watermark(
+        &mut self,
+        thread_id: &str,
+        msg_id: &str,
+        delivery: DeliveryState,
+    ) -> Result<bool> {
+        if thread_id.is_empty()
+            || msg_id.is_empty()
+            || !matches!(delivery, DeliveryState::Delivered | DeliveryState::Read)
+        {
+            return Ok(false);
+        }
+        super::db::with_immediate_tx_on_conn(&self.conn, |conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO threads (thread_id, name, is_group, last_ts)
+                 VALUES (?1, '', 0, 0)",
+                params![thread_id],
+            )?;
+            let (cur_delivered, cur_read): (String, String) = conn
+                .query_row(
+                    "SELECT delivered_msg_id, read_msg_id FROM threads WHERE thread_id = ?1",
+                    params![thread_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0).unwrap_or_default(),
+                            row.get::<_, String>(1).unwrap_or_default(),
+                        ))
+                    },
+                )
+                .unwrap_or_default();
+
+            let next_delivered = if is_newer_watermark(msg_id, &cur_delivered) {
+                msg_id
+            } else {
+                &cur_delivered
+            };
+            let next_read =
+                if delivery == DeliveryState::Read && is_newer_watermark(msg_id, &cur_read) {
+                    msg_id
+                } else {
+                    &cur_read
+                };
+
+            if next_delivered == cur_delivered && next_read == cur_read {
+                return Ok(false);
+            }
+
+            conn.execute(
+                "UPDATE threads
+                 SET delivered_msg_id = ?2,
+                     read_msg_id = ?3
+                 WHERE thread_id = ?1",
+                params![thread_id, next_delivered, next_read],
+            )?;
+            Ok(true)
+        })
     }
 
     fn write_thread_unread(&self, thread_id: &str, state: &UnreadState) -> Result<()> {

@@ -946,7 +946,26 @@ pub(crate) fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     })
 }
 
+fn is_group_prefixed_id(s: &str) -> bool {
+    s.starts_with("group_")
+        || (s.starts_with('g') && s.len() > 2 && s[1..].chars().all(|c| c.is_ascii_digit()))
+}
+
 pub(super) fn extract_message_thread_id_ext(
+    entry: &Value,
+    m_val: &Value,
+    in_group_bucket: bool,
+    cloud_thread_id: Option<&str>,
+) -> Option<(String, bool)> {
+    let raw = extract_message_thread_id_ext_inner(entry, m_val, in_group_bucket, cloud_thread_id)?;
+    if is_group_prefixed_id(&raw.0) {
+        Some((raw.0.trim_start_matches("group_").to_string(), true))
+    } else {
+        Some(raw)
+    }
+}
+
+fn extract_message_thread_id_ext_inner(
     entry: &Value,
     m_val: &Value,
     in_group_bucket: bool,
