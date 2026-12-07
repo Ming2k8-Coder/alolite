@@ -27,6 +27,13 @@ import {
   type ThreadPresentationSettings,
   threadUnreadCount,
 } from "@/shared/domain/threads";
+import {
+  getNextTypingExpiryMs,
+  pruneTypingEntries,
+  TYPING_TIMER_BUFFER_MS,
+  TYPING_TTL_MS,
+  type TypingEntry,
+} from "@/shared/domain/typing";
 import type {
   ChatMessage,
   ConversationLabel,
@@ -41,12 +48,32 @@ type MuteEventItem = Extract<
   { type: "MuteEventsReceived" }
 >["payload"]["events"][number];
 
-export interface TypingEntry {
-  senderId: string;
-  expiresAt: number;
+let typingPruneTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearTypingPruneTimer(): void {
+  if (typingPruneTimer !== null) {
+    clearTimeout(typingPruneTimer);
+    typingPruneTimer = null;
+  }
 }
 
-export const TYPING_INDICATOR_TTL_MS = 5000;
+function syncTypingPruneTimer(
+  typingByThread: Readonly<Record<string, readonly TypingEntry[]>>,
+  onExpire: () => void,
+): void {
+  clearTypingPruneTimer();
+  const earliest = getNextTypingExpiryMs(typingByThread);
+  if (earliest === null) return;
+  const delay = Math.max(0, earliest - Date.now()) + TYPING_TIMER_BUFFER_MS;
+  typingPruneTimer = setTimeout(() => {
+    typingPruneTimer = null;
+    onExpire();
+  }, delay);
+}
+
+export function hasActiveTypingTimer(): boolean {
+  return typingPruneTimer !== null;
+}
 
 export interface ChatBootstrapPayload {
   threads: Thread[];
@@ -151,6 +178,7 @@ export interface ChatStoreState {
     ttlMs?: number,
   ) => void;
   pruneExpiredTyping: (nowMs?: number) => void;
+  clearAllTyping: () => void;
   resetChatSession: () => void;
 
   setPinnedPacks: (packs: PinnedPackMeta[]) => void;
@@ -221,10 +249,12 @@ export const useChatStore = create<ChatStoreState>()(
       const nextThreads = currentSettings
         ? projectThreadsWithSettings(payload.threads, currentSettings)
         : payload.threads;
+      clearTypingPruneTimer();
       // Bypass Immer draft proxy traversal on bulk thread hydration.
       set({
         threads: nextThreads,
         threadsById: buildThreadsIndex(nextThreads),
+        typingByThread: {},
         selectedThreadId: null,
         replyingTo: null,
         forwardMsg: null,
@@ -250,7 +280,8 @@ export const useChatStore = create<ChatStoreState>()(
       });
     },
 
-    selectThread: (threadId) =>
+    selectThread: (threadId) => {
+      clearTypingPruneTimer();
       set((state) => {
         state.selectedThreadId = threadId;
         state.typingByThread = {};
@@ -265,7 +296,8 @@ export const useChatStore = create<ChatStoreState>()(
           advanceUnreadSeenFromMessages(target);
           syncThreadsIndex(state);
         }
-      }),
+      });
+    },
 
     hydrateDrafts: (uin) => {
       const cleanUin = uin?.trim() || null;
@@ -585,35 +617,52 @@ export const useChatStore = create<ChatStoreState>()(
           : null;
 
       const activeThreadLost = nextSelectedThreadId !== state.selectedThreadId;
-      set((draft) => {
-        draft.threads = nextThreads;
-        draft.threadsById = nextById;
-        draft.selectedThreadId = nextSelectedThreadId;
-        if (activeThreadLost) {
-          draft.selectionMode = false;
-          draft.selectedMsgKeys = [];
-          draft.forwardBatch = [];
-          draft.forwardMsg = null;
-        }
-        for (const incoming of updates) {
-          if (incoming.messages.length === 0) continue;
-          const existing = draft.typingByThread[incoming.id];
-          if (!existing || existing.length === 0) continue;
-          const incomingSenders = new Set(
-            incoming.messages.map((m) => m.sender_id).filter((id): id is string => Boolean(id)),
-          );
-          if (!incoming.is_group || incomingSenders.size === 0) {
-            delete draft.typingByThread[incoming.id];
+      let nextTypingByThread: Record<string, TypingEntry[]> | null = null;
+      for (const incoming of updates) {
+        if (incoming.messages.length === 0) continue;
+        const currentTyping = (nextTypingByThread ?? state.typingByThread)[incoming.id];
+        if (!currentTyping || currentTyping.length === 0) continue;
+        const prevThread = state.threadsById[incoming.id];
+        const prevMsgIds = prevThread
+          ? new Set(prevThread.messages.map((m) => m.id).filter(Boolean))
+          : null;
+        const freshIncoming = incoming.messages.filter(
+          (m) => !m.is_outgoing && (!prevMsgIds || !m.id || !prevMsgIds.has(m.id)),
+        );
+        if (freshIncoming.length === 0) continue;
+        nextTypingByThread ??= { ...state.typingByThread };
+        const incomingSenders = new Set(
+          freshIncoming.map((m) => m.sender_id).filter((id): id is string => Boolean(id)),
+        );
+        if (!incoming.is_group || incomingSenders.size === 0) {
+          delete nextTypingByThread[incoming.id];
+        } else {
+          const remaining = currentTyping.filter((e) => !incomingSenders.has(e.senderId));
+          if (remaining.length === 0) {
+            delete nextTypingByThread[incoming.id];
           } else {
-            const remaining = existing.filter((e) => !incomingSenders.has(e.senderId));
-            if (remaining.length === 0) {
-              delete draft.typingByThread[incoming.id];
-            } else {
-              draft.typingByThread[incoming.id] = remaining;
-            }
+            nextTypingByThread[incoming.id] = remaining;
           }
         }
+      }
+
+      set({
+        threads: nextThreads,
+        threadsById: nextById,
+        selectedThreadId: nextSelectedThreadId,
+        ...(activeThreadLost
+          ? {
+              selectionMode: false,
+              selectedMsgKeys: [],
+              forwardBatch: [],
+              forwardMsg: null,
+            }
+          : {}),
+        ...(nextTypingByThread ? { typingByThread: nextTypingByThread } : {}),
       });
+      if (nextTypingByThread) {
+        syncTypingPruneTimer(nextTypingByThread, () => get().pruneExpiredTyping(Date.now()));
+      }
     },
 
     reconcileSentMessageInThread: (threadId, msg) =>
@@ -654,6 +703,9 @@ export const useChatStore = create<ChatStoreState>()(
             delete state.draftsByThread[id];
             draftsChanged = true;
           }
+          if (state.typingByThread[id]) {
+            delete state.typingByThread[id];
+          }
         }
         if (draftsChanged) {
           writeThreadDrafts(state.activeDraftUin, state.draftsByThread);
@@ -669,6 +721,7 @@ export const useChatStore = create<ChatStoreState>()(
           state.selectedMsgKeys = [];
         }
       });
+      syncTypingPruneTimer(get().typingByThread, () => get().pruneExpiredTyping(Date.now()));
     },
 
     deleteMessageLocal: (threadId, msgId, ts) =>
@@ -847,17 +900,11 @@ export const useChatStore = create<ChatStoreState>()(
       });
     },
 
-    setTypingStatus: (
-      threadId,
-      senderId,
-      isTyping,
-      nowMs = Date.now(),
-      ttlMs = TYPING_INDICATOR_TTL_MS,
-    ) =>
+    setTypingStatus: (threadId, senderId, isTyping, nowMs = Date.now(), ttlMs = TYPING_TTL_MS) => {
+      if (!threadId || !senderId) return;
       set((state) => {
-        if (!threadId || !senderId) return;
-        const current = (state.typingByThread[threadId] ?? []).filter(
-          (entry) => entry.expiresAt > nowMs && entry.senderId !== senderId,
+        const current = pruneTypingEntries(state.typingByThread[threadId] ?? [], nowMs).filter(
+          (entry) => entry.senderId !== senderId,
         );
         if (isTyping) {
           current.push({ senderId, expiresAt: nowMs + ttlMs });
@@ -867,21 +914,31 @@ export const useChatStore = create<ChatStoreState>()(
         } else {
           state.typingByThread[threadId] = current;
         }
-      }),
+      });
+      syncTypingPruneTimer(get().typingByThread, () => get().pruneExpiredTyping(Date.now()));
+    },
 
-    pruneExpiredTyping: (nowMs = Date.now()) =>
+    pruneExpiredTyping: (nowMs = Date.now()) => {
       set((state) => {
         for (const [tid, list] of Object.entries(state.typingByThread)) {
-          const next = list.filter((entry) => entry.expiresAt > nowMs);
+          const next = pruneTypingEntries(list, nowMs);
           if (next.length === 0) {
             delete state.typingByThread[tid];
           } else if (next.length !== list.length) {
             state.typingByThread[tid] = next;
           }
         }
-      }),
+      });
+      syncTypingPruneTimer(get().typingByThread, () => get().pruneExpiredTyping(Date.now()));
+    },
 
-    resetChatSession: () =>
+    clearAllTyping: () => {
+      clearTypingPruneTimer();
+      set({ typingByThread: {} });
+    },
+
+    resetChatSession: () => {
+      clearTypingPruneTimer();
       set({
         threads: [],
         typingByThread: {},
@@ -911,7 +968,8 @@ export const useChatStore = create<ChatStoreState>()(
         isSyncing: false,
         phoneSyncRunning: false,
         phoneSyncProgress: null,
-      }),
+      });
+    },
 
     setPinnedPacks: (packs) =>
       set((state) => {

@@ -282,7 +282,9 @@ impl NotificationController {
         // High-frequency telemetry/media events never affect notification state.
         if matches!(
             event,
-            CoreEvent::CallAudioLevels { .. } | CoreEvent::StickerImageReady { .. }
+            CoreEvent::CallAudioLevels { .. }
+                | CoreEvent::StickerImageReady { .. }
+                | CoreEvent::TypingStatusReceived { .. }
         ) {
             return;
         }

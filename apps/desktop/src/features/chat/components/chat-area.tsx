@@ -32,7 +32,8 @@ import {
 } from "@/features/chat/utils/multi-select";
 import { MultiSelectBar } from "./multi-select-bar";
 import { formatTypingLabel } from "@/features/chat/utils/typing-indicator";
-import type { TypingEntry } from "@/stores/use-chat-store";
+import type { TypingEntry } from "@/shared/domain/typing";
+import { TypingDots } from "@/shared/ui/chat/chat-bubble";
 import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
 import { useReactionJump } from "./use-reaction-jump";
@@ -55,7 +56,6 @@ export function ChatArea() {
   const selectionMode = useChatStore((s) => s.selectionMode);
   const selectedMsgKeys = useChatStore((s) => s.selectedMsgKeys);
   const clearSelectionMode = useChatStore((s) => s.clearSelectionMode);
-  const pruneExpiredTyping = useChatStore((s) => s.pruneExpiredTyping);
   const typingEntries = useChatStore(
     (s) => s.typingByThread[thread?.id ?? ""] ?? EMPTY_TYPING_ENTRIES,
   );
@@ -177,22 +177,6 @@ export function ChatArea() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selectionMode, clearSelectionMode]);
-
-  useEffect(() => {
-    if (typingEntries.length === 0) return;
-    const now = Date.now();
-    let earliest = Number.POSITIVE_INFINITY;
-    for (const entry of typingEntries) {
-      if (entry.expiresAt < earliest) {
-        earliest = entry.expiresAt;
-      }
-    }
-    const delay = Math.max(0, earliest - now);
-    const timer = window.setTimeout(() => {
-      pruneExpiredTyping(Date.now());
-    }, delay);
-    return () => window.clearTimeout(timer);
-  }, [typingEntries, pruneExpiredTyping]);
 
   const typingLabel = useMemo(() => {
     if (!thread || !showTypingIndicator || typingEntries.length === 0) return null;
@@ -408,16 +392,15 @@ export function ChatArea() {
       </ChatMessageList>
 
       {typingLabel ? (
-        <div className="flex items-center gap-2 px-4 py-1 text-xs text-muted-foreground select-none">
-          <span className="inline-flex items-center gap-0.5" aria-hidden="true">
-            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:0ms]" />
-            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:150ms]" />
-            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary [animation-delay:300ms]" />
-          </span>
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 px-4 py-1 text-xs text-muted-foreground select-none"
+        >
+          <TypingDots />
           <span className="truncate">{typingLabel}</span>
         </div>
       ) : null}
-
 
       {selectionMode && selectionSummary ? (
         <MultiSelectBar
