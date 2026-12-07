@@ -1,5 +1,7 @@
+import { useMemo } from "react";
 import { isSelectableMessage } from "@/features/chat/utils/multi-select";
-import { Minus, Check, Star, Undo2 } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Clock, Eye, Minus, Star, Undo2 } from "lucide-react";
+import { UserAvatar } from "@/shared/ui/user-avatar";
 import { RichCardMedia } from "./rich-card";
 import { reactMessage } from "@/shared/commands";
 import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
@@ -12,7 +14,8 @@ import {
 } from "@/shared/ui/chat";
 import { cn } from "cn";
 import { useCallStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
-import { isCloudThread } from "@/shared/domain/threads";
+import { getGroupMemberRole, isCloudThread } from "@/shared/domain/threads";
+import { GroupRoleKeyBadge } from "@/shared/ui/group-role-badge";
 import {
   classifyMessageBubble,
   isPreservedRecalledMessage,
@@ -55,6 +58,9 @@ interface MessageBubbleProps {
   pollCollapsedMultipleActors?: boolean;
   pollRevisionCount?: number;
   onJumpToPrimaryPoll?: () => void;
+  showDeliveryBadge?: boolean;
+  seenUids?: readonly string[];
+  onOpenSeenStatus?: () => void;
 }
 
 interface SelectableBubbleRowProps {
@@ -114,6 +120,33 @@ function SelectableBubbleRow({
   );
 }
 
+function DeliveryStatusIcon({
+  delivery,
+  label,
+}: {
+  delivery: ChatMessage["delivery"];
+  label: string;
+}) {
+  const cleanLabel = label.replace(/^·\s*/, "");
+  let icon: React.ReactNode;
+  if (delivery === "Read" || (delivery as string) === "seen") {
+    icon = <Eye className="h-3 w-3 opacity-95" aria-hidden="true" />;
+  } else if (delivery === "Delivered" || (delivery as string) === "delivered") {
+    icon = <CheckCheck className="h-3 w-3 opacity-70" aria-hidden="true" />;
+  } else if (delivery === "ServerAccepted" || (delivery as string) === "sent") {
+    icon = <Check className="h-3 w-3 opacity-65" aria-hidden="true" />;
+  } else if (delivery === "Pending") {
+    icon = <Clock className="h-3 w-3 opacity-60" aria-hidden="true" />;
+  } else {
+    icon = <AlertCircle className="h-3 w-3 text-destructive" aria-hidden="true" />;
+  }
+  return (
+    <span className="inline-flex items-center" title={cleanLabel} aria-label={cleanLabel}>
+      {icon}
+    </span>
+  );
+}
+
 export function MessageBubble({
   msg,
   msgKey,
@@ -131,6 +164,9 @@ export function MessageBubble({
   pollCollapsedMultipleActors = false,
   pollRevisionCount = 1,
   onJumpToPrimaryPoll,
+  showDeliveryBadge = true,
+  seenUids,
+  onOpenSeenStatus,
 }: MessageBubbleProps) {
   const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
   const preserveRecalledMessages = useSettingsStore(
@@ -234,6 +270,7 @@ export function MessageBubble({
           msgKey={msgKey}
           thread={thread}
           onSelectReaction={handleReaction}
+          onViewSeenStatus={onOpenSeenStatus}
         />
       </ContextMenu>
     );
@@ -283,8 +320,32 @@ export function MessageBubble({
       shouldHideMediaCaption(msg) &&
       !isGifPhoto);
   const isInlineTextTimestamp = bubble.kind === "text" && !msg.link_url?.trim();
-  const deliveryBadge = resolveDeliveryLabel(msg);
+  const deliveryBadge =
+    showDeliveryBadge || msg.delivery === "Failed" ? resolveDeliveryLabel(msg) : null;
+  const isReadState =
+    Boolean(deliveryBadge) && (msg.delivery === "Read" || (msg.delivery as string) === "seen");
+  const groupSeenViewers = useMemo(() => {
+    if (!isReadState || !thread.is_group || !seenUids?.length) return [];
+    const membersById = new Map(thread.presentation.members.map((m) => [m.id, m]));
+    return seenUids.map((uid) => {
+      const m = membersById.get(uid);
+      return {
+        id: uid,
+        name: m?.name || `Người dùng ${uid}`,
+        avatar: m?.avatar ?? null,
+      };
+    });
+  }, [isReadState, thread.is_group, thread.presentation.members, seenUids]);
+  const showSeenAvatarBelow = isReadState && (!thread.is_group || groupSeenViewers.length > 0);
+  const showInlineDeliveryIcon = Boolean(deliveryBadge) && !showSeenAvatarBelow;
   const bubbleVariant = msg.is_outgoing ? "sent" : "received";
+  const senderRole =
+    thread.is_group && senderInfo ? getGroupMemberRole(thread, senderInfo.id) : "member";
+  const showAdminBadge = Boolean(
+    thread.is_group &&
+    senderRole !== "member" &&
+    (thread.presentation.group_settings?.sign_admin_msg ?? true),
+  );
 
   const bubbleContent = (
     <ChatBubble
@@ -300,7 +361,7 @@ export function MessageBubble({
             size="icon-sm"
             aria-label={`Xem thông tin ${senderInfo.name}`}
             onClick={handleOpenSenderProfile}
-            className="mt-0.5 h-8 w-8 shrink-0 cursor-pointer rounded-full p-0 hover:bg-transparent hover:opacity-85"
+            className="relative mt-0.5 h-8 w-8 shrink-0 cursor-pointer rounded-full p-0 hover:bg-transparent hover:opacity-85"
           >
             <ChatBubbleAvatar
               id={senderInfo.id}
@@ -309,6 +370,12 @@ export function MessageBubble({
               size={32}
               className="mt-0"
             />
+            {showAdminBadge ? (
+              <GroupRoleKeyBadge
+                role={senderRole}
+                className="pointer-events-none absolute -right-0.5 -bottom-0.5"
+              />
+            ) : null}
           </Button>
         ) : (
           <div className="w-8 shrink-0" />
@@ -467,10 +534,8 @@ export function MessageBubble({
                   </span>
                 ) : null}
                 {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
-                {deliveryBadge ? (
-                  <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
-                    {deliveryBadge.label}
-                  </span>
+                {showInlineDeliveryIcon && deliveryBadge ? (
+                  <DeliveryStatusIcon delivery={msg.delivery} label={deliveryBadge.label} />
                 ) : null}
               </ChatBubbleTimestamp>
             </div>
@@ -514,10 +579,8 @@ export function MessageBubble({
                 </span>
               ) : null}
               {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
-              {deliveryBadge ? (
-                <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
-                  {deliveryBadge.label}
-                </span>
+              {showInlineDeliveryIcon && deliveryBadge ? (
+                <DeliveryStatusIcon delivery={msg.delivery} label={deliveryBadge.label} />
               ) : null}
             </ChatBubbleTimestamp>
           ) : null}
@@ -533,16 +596,50 @@ export function MessageBubble({
               </span>
             ) : null}
             {msg.is_starred ? <Star className="h-3 w-3 text-warning" /> : null}
-            {isBareGif && deliveryBadge ? (
-              <span className={deliveryBadge.emphasized ? "opacity-80" : "opacity-60"}>
-                {deliveryBadge.label}
-              </span>
+            {isBareGif && showInlineDeliveryIcon && deliveryBadge ? (
+              <DeliveryStatusIcon delivery={msg.delivery} label={deliveryBadge.label} />
             ) : null}
           </div>
         ) : null}
 
         {!isRecalled ? (
           <MessageReactionsChip reactions={mergedAlbumReactions} isOutgoing={msg.is_outgoing} />
+        ) : null}
+
+        {showSeenAvatarBelow ? (
+          thread.is_group ? (
+            <div className="mt-1 flex justify-end pr-0.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onOpenSeenStatus}
+                className="h-auto gap-0.5 rounded-full px-1 py-0.5 hover:bg-muted/60"
+                title={`Đã xem: ${groupSeenViewers.map((v) => v.name).join(", ")}`}
+                aria-label={`Đã xem bởi ${groupSeenViewers.length} người`}
+              >
+                {groupSeenViewers.slice(0, 5).map((viewer) => (
+                  <UserAvatar
+                    key={viewer.id}
+                    id={viewer.id}
+                    name={viewer.name}
+                    avatarUrl={viewer.avatar}
+                    size={16}
+                    className="ring-1 ring-background"
+                  />
+                ))}
+                {groupSeenViewers.length > 5 ? (
+                  <span className="ml-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                    +{groupSeenViewers.length - 5}
+                  </span>
+                ) : null}
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-1 flex justify-end pr-0.5" title="Đã xem" aria-label="Đã xem">
+              <UserAvatar id={thread.id} name={thread.name} avatarUrl={thread.avatar} size={16} />
+            </div>
+          )
         ) : null}
       </div>
     </ChatBubble>
@@ -559,6 +656,7 @@ export function MessageBubble({
           msgKey={msgKey}
           thread={thread}
           onSelectReaction={handleReaction}
+          onViewSeenStatus={onOpenSeenStatus}
         />
       </ContextMenu>
     );

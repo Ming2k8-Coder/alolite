@@ -13,9 +13,11 @@ import {
   ChevronRight,
   FileText,
   Loader2,
+  MoreHorizontal,
   Pencil,
   Pin,
   Search,
+  Settings,
   Trash2,
   UserCheck,
   UserPlus,
@@ -26,12 +28,21 @@ import {
 import {
   acceptFriend,
   addFriend,
+  addGroupAdmin,
+  changeGroupOwner,
   deleteThreadWithFeedback,
+  formatIpcError,
   openSafeExternalUrl,
   rejectFriend,
+  removeGroupAdmin,
+  removeGroupMember,
   setContactAlias,
   undoFriend,
+  updateGroupName,
 } from "@/shared/commands";
+import { AddGroupMembersDialog } from "./add-group-members-dialog";
+import { GroupManagePanel } from "./group-manage-panel";
+import { GroupRoleKeyBadge, GroupRoleLabel } from "@/shared/ui/group-role-badge";
 import { ContactAliasDialog } from "@/shared/ui/contact-alias-dialog";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import {
@@ -45,6 +56,7 @@ import {
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,6 +80,7 @@ import {
 } from "@/stores";
 import { extractThreadSharedMedia } from "@/shared/domain/messages";
 import {
+  getGroupMemberRole,
   isCloudThread,
   isThreadMuted,
   isThreadPinned,
@@ -162,6 +175,7 @@ export function InfoDrawer() {
   const infoDrawerView = useUIStore((s) => s.infoDrawerView);
   const infoDrawerMediaTab = useUIStore((s) => s.infoDrawerMediaTab);
   const setInfoDrawerView = useUIStore((s) => s.setInfoDrawerView);
+  const showToast = useUIStore((s) => s.showToast);
   const scanningExternalUrl = useUIStore((s) => s.scanningExternalUrl);
 
   const [photosExpanded, setPhotosExpanded] = useState(true);
@@ -170,11 +184,23 @@ export function InfoDrawer() {
   const [memberQuery, setMemberQuery] = useState("");
   const [aliasDialogOpen, setAliasDialogOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [groupNameDraft, setGroupNameDraft] = useState("");
+  const [renamingGroup, setRenamingGroup] = useState(false);
+  const [memberActionConfirm, setMemberActionConfirm] = useState<{
+    kind: "kick" | "owner";
+    memberId: string;
+    memberName: string;
+  } | null>(null);
 
   const threadId = thread?.id;
   useEffect(() => {
     setAliasDialogOpen(false);
     setDeleteConfirmOpen(false);
+    setAddMembersOpen(false);
+    setRenameDialogOpen(false);
+    setMemberActionConfirm(null);
     setMemberQuery("");
     setInfoDrawerView("main");
   }, [threadId, setInfoDrawerView]);
@@ -190,7 +216,11 @@ export function InfoDrawer() {
 
   const isCloud = isCloudThread(thread);
   const friendStatus = friendStatusMap[thread.id] ?? "Unknown";
+  const myRole = thread.is_group ? getGroupMemberRole(thread, currentUin) : "member";
+  const isLeader = myRole === "owner" || myRole === "admin";
   const canEditAlias = !thread.is_group && !isCloud && friendStatus !== "Stranger";
+  const canEditGroupName =
+    thread.is_group && (isLeader || !thread.presentation.group_settings?.block_name);
   const online = userOnlineMap[thread.id];
   const showOnlineStatus = settings?.show_online_status ?? true;
   const onlineLabel = showOnlineStatus && online?.[1]?.trim() ? online[1].trim() : "";
@@ -239,12 +269,12 @@ export function InfoDrawer() {
       type="button"
       variant="ghost"
       onClick={onClick}
-      className="group flex h-auto cursor-pointer flex-col items-center gap-1.5 p-0 hover:bg-transparent"
+      className="group flex h-auto w-full min-w-0 cursor-pointer flex-col items-center gap-1.5 px-1 py-0 whitespace-normal hover:bg-transparent"
       {...rest}
     >
       <div
         className={cn(
-          "flex h-10 w-10 items-center justify-center rounded-full transition-colors",
+          "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors",
           active
             ? "bg-primary/20 text-primary"
             : "bg-secondary text-foreground/80 group-hover:bg-secondary/70",
@@ -252,14 +282,19 @@ export function InfoDrawer() {
       >
         {icon}
       </div>
-      <span className="text-xs leading-tight text-muted-foreground group-hover:text-foreground">
+      <span className="text-center text-[11px] leading-tight text-muted-foreground group-hover:text-foreground">
         {label}
       </span>
     </Button>
   );
 
   const actionButtons = (
-    <div className="grid grid-cols-2 gap-1 px-3 py-4">
+    <div
+      className={cn(
+        "grid items-start gap-1 px-2 py-4",
+        thread.is_group ? "grid-cols-4" : "grid-cols-2",
+      )}
+    >
       {muted ? (
         <ActionBtn
           icon={<BellOff className="h-5 w-5" aria-hidden="true" />}
@@ -292,6 +327,20 @@ export function InfoDrawer() {
         onClick={handleTogglePin}
         active={pinned}
       />
+      {thread.is_group ? (
+        <>
+          <ActionBtn
+            icon={<UserPlus className="h-5 w-5" aria-hidden="true" />}
+            label="Thêm thành viên"
+            onClick={() => setAddMembersOpen(true)}
+          />
+          <ActionBtn
+            icon={<Settings className="h-5 w-5" aria-hidden="true" />}
+            label="Quản lý nhóm"
+            onClick={() => setInfoDrawerView("manage")}
+          />
+        </>
+      ) : null}
     </div>
   );
 
@@ -305,7 +354,55 @@ export function InfoDrawer() {
     );
   });
 
+  if (infoDrawerView === "manage" && thread.is_group) {
+    return (
+      <>
+        <GroupManagePanel
+          thread={thread}
+          myRole={myRole}
+          onBack={() => setInfoDrawerView("main")}
+        />
+        <AddGroupMembersDialog
+          open={addMembersOpen}
+          onOpenChange={setAddMembersOpen}
+          thread={thread}
+        />
+      </>
+    );
+  }
+
   if (infoDrawerView === "members" && thread.is_group) {
+    const handleToggleAdmin = async (memberId: string, isCurrentlyAdmin: boolean) => {
+      try {
+        if (isCurrentlyAdmin) {
+          await removeGroupAdmin(thread.id, memberId);
+          showToast("Đã gỡ quyền phó nhóm", "success");
+        } else {
+          await addGroupAdmin(thread.id, memberId);
+          showToast("Đã chỉ định phó nhóm", "success");
+        }
+      } catch (err) {
+        showToast(formatIpcError(err), "error");
+      }
+    };
+
+    const handleConfirmMemberAction = async () => {
+      if (!memberActionConfirm) return;
+      const target = memberActionConfirm;
+      setMemberActionConfirm(null);
+      try {
+        if (target.kind === "kick") {
+          await removeGroupMember(thread.id, target.memberId);
+          showToast(`Đã mời ${target.memberName} ra khỏi nhóm`, "success");
+        } else {
+          await changeGroupOwner(thread.id, target.memberId);
+          showToast(`Đã chuyển quyền trưởng nhóm cho ${target.memberName}`, "success");
+        }
+      } catch (err) {
+        showToast(formatIpcError(err), "error");
+      }
+    };
+
     return (
       <aside
         aria-label="Thành viên nhóm"
@@ -326,6 +423,16 @@ export function InfoDrawer() {
         </div>
 
         <div className="flex flex-col gap-2.5 border-b border-border px-4 py-3">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setAddMembersOpen(true)}
+            className="h-8 w-full justify-center gap-1.5 text-xs font-medium"
+          >
+            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Thêm thành viên</span>
+          </Button>
           <div className="flex items-center justify-between text-xs font-semibold text-foreground">
             <span>Danh sách thành viên ({memberCount})</span>
           </div>
@@ -366,36 +473,156 @@ export function InfoDrawer() {
                 const isSelf = Boolean(currentUin && m.id === currentUin);
                 const status = friendStatusMap[m.id];
                 const displayName = isSelf ? "Bạn" : m.name || m.id;
+                const role = getGroupMemberRole(thread, m.id);
+                const canKick =
+                  !isSelf && (myRole === "owner" || (myRole === "admin" && role === "member"));
+                const canManageRole = !isSelf && myRole === "owner";
+
                 return (
                   <div
                     key={m.id}
                     className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-accent/40"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <UserAvatar id={m.id} name={displayName} avatarUrl={m.avatar} size={36} />
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {displayName}
-                      </span>
+                      <div className="relative shrink-0">
+                        <UserAvatar id={m.id} name={displayName} avatarUrl={m.avatar} size={36} />
+                        <GroupRoleKeyBadge
+                          role={role}
+                          className="absolute -right-0.5 -bottom-0.5"
+                        />
+                      </div>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="truncate text-sm font-medium text-foreground">
+                          {displayName}
+                        </span>
+                        <GroupRoleLabel role={role} />
+                      </div>
                     </div>
-                    {!isSelf && status === "Stranger" ? (
-                      <Button
-                        type="button"
-                        variant="default"
-                        size="xs"
-                        onClick={() => void addFriend(m.id, displayName)}
-                        className="h-7 shrink-0 px-2.5 text-xs"
-                      >
-                        Kết bạn
-                      </Button>
-                    ) : !isSelf && status === "OutgoingPending" ? (
-                      <span className="shrink-0 text-[11px] text-muted-foreground">Đã gửi</span>
-                    ) : null}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {!isSelf && status === "Stranger" ? (
+                        <Button
+                          type="button"
+                          variant="default"
+                          size="xs"
+                          onClick={() => void addFriend(m.id, displayName)}
+                          className="h-7 shrink-0 px-2.5 text-xs"
+                        >
+                          Kết bạn
+                        </Button>
+                      ) : !isSelf && status === "OutgoingPending" ? (
+                        <span className="shrink-0 text-[11px] text-muted-foreground">Đã gửi</span>
+                      ) : null}
+                      {canManageRole || canKick ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={`Tuỳ chọn cho ${displayName}`}
+                                className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                              >
+                                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                              </Button>
+                            }
+                          />
+                          <DropdownMenuContent align="end">
+                            {canManageRole ? (
+                              <>
+                                <DropdownMenuItem
+                                  onClick={() => void handleToggleAdmin(m.id, role === "admin")}
+                                >
+                                  {role === "admin" ? "Gỡ quyền phó nhóm" : "Chỉ định làm phó nhóm"}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() =>
+                                    setMemberActionConfirm({
+                                      kind: "owner",
+                                      memberId: m.id,
+                                      memberName: displayName,
+                                    })
+                                  }
+                                >
+                                  Chuyển quyền trưởng nhóm
+                                </DropdownMenuItem>
+                              </>
+                            ) : null}
+                            {canKick ? (
+                              <DropdownMenuItem
+                                className="text-destructive focus:text-destructive"
+                                onClick={() =>
+                                  setMemberActionConfirm({
+                                    kind: "kick",
+                                    memberId: m.id,
+                                    memberName: displayName,
+                                  })
+                                }
+                              >
+                                Mời ra khỏi nhóm
+                              </DropdownMenuItem>
+                            ) : null}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
+                    </div>
                   </div>
                 );
               })}
             </div>
           )}
         </div>
+
+        <AddGroupMembersDialog
+          open={addMembersOpen}
+          onOpenChange={setAddMembersOpen}
+          thread={thread}
+        />
+
+        <AlertDialog
+          open={memberActionConfirm !== null}
+          onOpenChange={(open) => {
+            if (!open) setMemberActionConfirm(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {memberActionConfirm?.kind === "owner"
+                  ? "Chuyển quyền trưởng nhóm?"
+                  : "Mời thành viên ra khỏi nhóm?"}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {memberActionConfirm?.kind === "owner" ? (
+                  <>
+                    Bạn sẽ chuyển quyền trưởng nhóm cho{" "}
+                    <span className="font-medium text-foreground">
+                      {memberActionConfirm.memberName}
+                    </span>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Bạn có chắc muốn mời{" "}
+                    <span className="font-medium text-foreground">
+                      {memberActionConfirm?.memberName}
+                    </span>{" "}
+                    ra khỏi nhóm?
+                  </>
+                )}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Huỷ</AlertDialogCancel>
+              <AlertDialogAction
+                variant={memberActionConfirm?.kind === "kick" ? "destructive" : "default"}
+                onClick={() => void handleConfirmMemberAction()}
+              >
+                Xác nhận
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </aside>
     );
   }
@@ -567,13 +794,13 @@ export function InfoDrawer() {
         />
         <div
           className={`relative mt-1 inline-flex max-w-full items-center justify-center${
-            canEditAlias ? " px-7" : ""
+            canEditAlias || canEditGroupName ? " px-7" : ""
           }`}
         >
           <span className="max-w-48 truncate text-sm font-semibold text-foreground">
             {thread.name || thread.id}
           </span>
-          {canEditAlias && (
+          {canEditAlias ? (
             <Button
               type="button"
               variant="ghost"
@@ -584,7 +811,21 @@ export function InfoDrawer() {
             >
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
-          )}
+          ) : canEditGroupName ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Đổi tên nhóm"
+              onClick={() => {
+                setGroupNameDraft(thread.name || "");
+                setRenameDialogOpen(true);
+              }}
+              className="absolute right-0 h-6 w-6 shrink-0 text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          ) : null}
         </div>
 
         <div className="text-xs text-muted-foreground tabular-nums">
@@ -846,6 +1087,58 @@ export function InfoDrawer() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {thread.is_group ? (
+        <>
+          <AddGroupMembersDialog
+            open={addMembersOpen}
+            onOpenChange={setAddMembersOpen}
+            thread={thread}
+          />
+          <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
+            <DialogContent className="sm:max-w-sm">
+              <DialogHeader>
+                <DialogTitle>Đổi tên nhóm</DialogTitle>
+              </DialogHeader>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const next = groupNameDraft.trim();
+                  if (!next || renamingGroup) return;
+                  setRenamingGroup(true);
+                  void updateGroupName(thread.id, next)
+                    .then(() => {
+                      setRenameDialogOpen(false);
+                      showToast("Đã cập nhật tên nhóm", "success");
+                    })
+                    .catch((err) => showToast(formatIpcError(err), "error"))
+                    .finally(() => setRenamingGroup(false));
+                }}
+                className="flex flex-col gap-3"
+              >
+                <Input
+                  value={groupNameDraft}
+                  onChange={(e) => setGroupNameDraft(e.target.value)}
+                  placeholder="Nhập tên nhóm mới..."
+                  autoFocus
+                />
+                <DialogFooter>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setRenameDialogOpen(false)}
+                    disabled={renamingGroup}
+                  >
+                    Huỷ
+                  </Button>
+                  <Button type="submit" disabled={!groupNameDraft.trim() || renamingGroup}>
+                    {renamingGroup ? "Đang lưu..." : "Lưu"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+        </>
+      ) : null}
       {!thread.is_group && !isCloud && friendStatus !== "Stranger" && (
         <ContactAliasDialog
           key={thread.id}

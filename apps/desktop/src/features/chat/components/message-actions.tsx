@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Copy,
   CornerUpLeft,
+  Eye,
   Forward,
   RotateCcw,
   ShieldAlert,
@@ -38,6 +39,7 @@ interface MessageContextMenuProps {
   msgKey: string;
   thread: Thread;
   onSelectReaction: (emoji: string) => void;
+  onViewSeenStatus?: () => void;
 }
 
 export function MessageContextMenu({
@@ -45,6 +47,7 @@ export function MessageContextMenu({
   msgKey,
   thread,
   onSelectReaction,
+  onViewSeenStatus,
 }: MessageContextMenuProps) {
   const currentUserId = useAuthStore((s) => s.uin);
   const setReplyingTo = useChatStore((s) => s.setReplyingTo);
@@ -86,6 +89,7 @@ export function MessageContextMenu({
                 <Button
                   key={r.key}
                   type="button"
+                  tabIndex={-1}
                   variant="ghost"
                   size="icon-sm"
                   aria-label={`Thả cảm xúc ${r.label}`}
@@ -98,6 +102,7 @@ export function MessageContextMenu({
               ))}
               <Button
                 type="button"
+                tabIndex={-1}
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Thêm biểu tượng cảm xúc"
@@ -196,6 +201,11 @@ export function MessageContextMenu({
           {!isOaMessage(msg) ? (
             <ContextMenuItem onClick={() => setForwardMsg(msg)}>
               <Forward className="h-4 w-4" aria-hidden="true" /> Chuyển tiếp
+            </ContextMenuItem>
+          ) : null}
+          {msg.is_outgoing && onViewSeenStatus ? (
+            <ContextMenuItem onClick={onViewSeenStatus}>
+              <Eye className="h-4 w-4" aria-hidden="true" /> Xem trạng thái đã xem
             </ContextMenuItem>
           ) : null}
         </>

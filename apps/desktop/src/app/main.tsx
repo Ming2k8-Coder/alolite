@@ -4,6 +4,36 @@ import "@fontsource-variable/inter";
 import { App } from "./app";
 import "./styles/globals.css";
 
+if (typeof document !== "undefined") {
+  const rootEl = document.documentElement;
+  const setModality = (mode: "keyboard" | "pointer") => {
+    rootEl.dataset.inputModality = mode;
+  };
+  setModality("pointer");
+
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (
+        e.key === "Meta" ||
+        e.key === "OS" ||
+        e.key === "Super" ||
+        e.key === "Control" ||
+        e.key === "Alt" ||
+        e.key === "Shift"
+      ) {
+        return;
+      }
+      setModality("keyboard");
+    },
+    true,
+  );
+  for (const ev of ["pointerdown", "mousedown", "touchstart"] as const) {
+    window.addEventListener(ev, () => setModality("pointer"), true);
+  }
+  window.addEventListener("blur", () => setModality("pointer"));
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

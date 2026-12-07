@@ -4,6 +4,7 @@ import {
   resolveMuteDurationSec,
 } from "@/features/threads/utils/mute-presets";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CreateGroupDialog } from "./create-group-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   Archive,
@@ -26,6 +27,7 @@ import {
   Tag,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from "lucide-react";
 import type { Thread } from "@/shared/types/ipc.generated";
@@ -158,6 +160,7 @@ export function ThreadsSidebar() {
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
   const threadsSidebarOpen = useUIStore((s) => s.threadsSidebarOpen);
   const showToast = useUIStore((s) => s.showToast);
+  const [createGroupOpen, setCreateGroupOpen] = useState(false);
   const phoneLookupResult = useContactsStore((s) => s.phoneLookupResult);
   const phoneLookupLoading = useContactsStore((s) => s.phoneLookupLoading);
   const phoneLookupError = useContactsStore((s) => s.phoneLookupError);
@@ -549,26 +552,45 @@ export function ThreadsSidebar() {
               Đóng
             </Button>
           ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label="Thêm bạn"
-                    onClick={() => {
-                      setSearchActive(true);
-                      window.setTimeout(() => searchInputRef.current?.focus(), 0);
-                    }}
-                    className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  >
-                    <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
-                  </Button>
-                }
-              />
-              <TooltipContent>Thêm bạn</TooltipContent>
-            </Tooltip>
+            <>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Thêm bạn"
+                      onClick={() => {
+                        setSearchActive(true);
+                        window.setTimeout(() => searchInputRef.current?.focus(), 0);
+                      }}
+                      className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <UserPlus className="h-4.5 w-4.5" aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Thêm bạn</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Tạo nhóm"
+                      onClick={() => setCreateGroupOpen(true)}
+                      className="h-8 w-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <Users className="h-4.5 w-4.5" aria-hidden="true" />
+                    </Button>
+                  }
+                />
+                <TooltipContent>Tạo nhóm</TooltipContent>
+              </Tooltip>
+            </>
           )}
         </div>
 
@@ -767,7 +789,14 @@ export function ThreadsSidebar() {
             </div>
 
             {conversationLabels.length > 0 ? (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-2">
+              <div
+                onWheel={(e) => {
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.currentTarget.scrollLeft += e.deltaY;
+                  }
+                }}
+                className="flex scrollbar-none items-center gap-1.5 overflow-x-auto overflow-y-hidden pb-2 [&::-webkit-scrollbar]:hidden"
+              >
                 <Button
                   type="button"
                   variant={selectedLabelId === null ? "secondary" : "ghost"}
@@ -1517,6 +1546,7 @@ export function ThreadsSidebar() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <CreateGroupDialog open={createGroupOpen} onOpenChange={setCreateGroupOpen} />
       <LabelManagerDialog
         open={labelManagerOpen}
         onOpenChange={setLabelManagerOpen}

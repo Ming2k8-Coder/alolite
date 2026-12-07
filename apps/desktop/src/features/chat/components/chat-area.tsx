@@ -1,10 +1,15 @@
 import { buildPollTimelineProjection, extractPollIdFromMessage } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
-import { isOaMessage, isRecalledMessage, resolveMessageDomKey } from "@/shared/domain/messages";
+import {
+  isOaMessage,
+  isRecalledMessage,
+  resolveDeliveryLabel,
+  resolveMessageDomKey,
+} from "@/shared/domain/messages";
 import { ArrowUp } from "lucide-react";
-import { isCloudThread } from "@/shared/domain/threads";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { Thread } from "@/shared/types/ipc.generated";
+import { compareNumericIds, isCloudThread } from "@/shared/domain/threads";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChatMessage, Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
 import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
@@ -35,6 +40,7 @@ import { formatTypingLabel } from "@/features/chat/utils/typing-indicator";
 import type { TypingEntry } from "@/shared/domain/typing";
 import { TypingDots } from "@/shared/ui/chat/chat-bubble";
 import { MessageBubble } from "./message-bubble";
+import { SeenStatusDialog } from "./seen-status-dialog";
 import { useChatScroll } from "./use-chat-scroll";
 import { useReactionJump } from "./use-reaction-jump";
 import { useSenderLookup } from "./use-sender-lookup";
@@ -59,6 +65,9 @@ export function ChatArea() {
   const typingEntries = useChatStore(
     (s) => s.typingByThread[thread?.id ?? ""] ?? EMPTY_TYPING_ENTRIES,
   );
+  const seenEntry = useChatStore((s) => s.seenByThread[thread?.id ?? ""]);
+  const memberDeliveryMap = useChatStore((s) => s.memberDeliveryByThread[thread?.id ?? ""]);
+  const [seenStatusMsg, setSeenStatusMsg] = useState<ChatMessage | null>(null);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const setInChatSearchQuery = useUIStore((s) => s.setInChatSearchQuery);
@@ -199,6 +208,18 @@ export function ChatArea() {
       ),
     [visibleMessages, hiddenPollActivityKeys],
   );
+  const lastOutgoingDeliveryKey = useMemo(() => {
+    for (let i = timelineEntries.length - 1; i >= 0; i -= 1) {
+      const entry = timelineEntries[i];
+      if (!entry) continue;
+      const item = entry.kind === "album" ? entry.items[0] : entry;
+      if (!item) continue;
+      if (item.msg.is_outgoing && !item.msg.is_recalled && resolveDeliveryLabel(item.msg)) {
+        return item.msgKey;
+      }
+    }
+    return null;
+  }, [timelineEntries]);
 
   const selectableKeys = useMemo(() => {
     const keys: string[] = [];
@@ -334,6 +355,9 @@ export function ChatArea() {
                   mentionNames={mentionNames}
                   jumpToQuoted={jumpToQuoted}
                   resolveReplySenderName={resolveReplySenderName}
+                  showDeliveryBadge={first.msgKey === lastOutgoingDeliveryKey}
+                  seenUids={first.msgKey === lastOutgoingDeliveryKey ? seenEntry?.uids : undefined}
+                  onOpenSeenStatus={() => setSeenStatusMsg(first.msg)}
                   setRef={(el) => {
                     for (const item of entry.items) {
                       msgRefs.current[item.msgKey] = el;
@@ -371,6 +395,9 @@ export function ChatArea() {
                     mentionNames={mentionNames}
                     jumpToQuoted={jumpToQuoted}
                     resolveReplySenderName={resolveReplySenderName}
+                    showDeliveryBadge={msgKey === lastOutgoingDeliveryKey}
+                    seenUids={msgKey === lastOutgoingDeliveryKey ? seenEntry?.uids : undefined}
+                    onOpenSeenStatus={() => setSeenStatusMsg(msg)}
                     isPollActivityOnly={isPollActivityOnly}
                     pollCollapsedCount={pollSummary?.count ?? 1}
                     pollCollapsedMultipleActors={pollSummary?.multipleActors ?? false}
@@ -412,6 +439,50 @@ export function ChatArea() {
       ) : (
         <Composer key={thread.id} thread={thread} />
       )}
+      {seenStatusMsg ? (
+        <SeenStatusDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setSeenStatusMsg(null);
+          }}
+          msg={seenStatusMsg}
+          thread={thread}
+          seenUids={(() => {
+            if (!seenStatusMsg.id) return [];
+            const seen: string[] = [];
+            if (memberDeliveryMap) {
+              for (const [uid, mark] of Object.entries(memberDeliveryMap)) {
+                if (mark.seenMsgId) {
+                  const cmp = compareNumericIds(seenStatusMsg.id, mark.seenMsgId);
+                  if (cmp !== null && cmp <= 0) seen.push(uid);
+                }
+              }
+            } else if (!thread.is_group && seenStatusMsg.delivery === "Read") {
+              seen.push(thread.id);
+            }
+            return seen;
+          })()}
+          deliveredUids={(() => {
+            if (!seenStatusMsg.id) return [];
+            const delivered: string[] = [];
+            if (memberDeliveryMap) {
+              for (const [uid, mark] of Object.entries(memberDeliveryMap)) {
+                const seenCmp = mark.seenMsgId
+                  ? compareNumericIds(seenStatusMsg.id, mark.seenMsgId)
+                  : null;
+                if (seenCmp !== null && seenCmp <= 0) continue;
+                if (mark.deliveredMsgId) {
+                  const cmp = compareNumericIds(seenStatusMsg.id, mark.deliveredMsgId);
+                  if (cmp !== null && cmp <= 0) delivered.push(uid);
+                }
+              }
+            } else if (!thread.is_group && seenStatusMsg.delivery === "Delivered") {
+              delivered.push(thread.id);
+            }
+            return delivered;
+          })()}
+        />
+      ) : null}
     </main>
   );
 }
