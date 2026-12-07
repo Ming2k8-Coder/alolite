@@ -13,10 +13,20 @@ import {
   ChatBubbleTimestamp,
 } from "@/shared/ui/chat";
 import { cn } from "cn";
-import { isAntiPeekingActive } from "@/shared/domain/anti-peeking";
-import { useCallStore, useChatStore, useSettingsStore, useUIStore } from "@/stores";
+import {
+  ANTI_PEEKING_BUBBLE_BLUR_CLASS,
+  ANTI_PEEKING_ITEM_BLUR_CLASS,
+  ANTI_PEEKING_THREAD_BLUR_CLASS,
+} from "@/shared/domain/anti-peeking";
 import { getGroupMemberRole, isCloudThread } from "@/shared/domain/threads";
 import { GroupRoleKeyBadge } from "@/shared/ui/group-role-badge";
+import {
+  selectAntiPeekingActive,
+  useCallStore,
+  useChatStore,
+  useSettingsStore,
+  useUIStore,
+} from "@/stores";
 import {
   classifyMessageBubble,
   isPreservedRecalledMessage,
@@ -204,9 +214,7 @@ export function MessageBubble({
   const setStatusMessage = useUIStore((s) => s.setStatusMessage);
   const startCall = useCallStore((s) => s.startCall);
   const canCallBack = !thread.is_group && !isCloudThread(thread);
-  const antiPeekingActive = useUIStore((s) =>
-    isAntiPeekingActive(s.antiPeekingBlur, s.antiPeekingAutoOnUnfocus, s.windowBlurred),
-  );
+  const antiPeekingActive = useUIStore(selectAntiPeekingActive);
 
   const lastAlbumMsg = isAlbum ? (albumItems?.[albumItems.length - 1]?.msg ?? msg) : msg;
   const displayTime = lastAlbumMsg.time;
@@ -227,7 +235,11 @@ export function MessageBubble({
   const isPreservedRecalled = isPreservedRecalledMessage(msg, preserveRecalledMessages);
   if (bubble.kind === "poll" && isPollActivityOnly) {
     return (
-      <div ref={setRef}>
+      <div
+        ref={setRef}
+        tabIndex={antiPeekingActive ? 0 : undefined}
+        className={cn(antiPeekingActive && ANTI_PEEKING_BUBBLE_BLUR_CLASS)}
+      >
         <PollActivityPill
           msg={msg}
           pollId={bubble.pollId}
@@ -243,9 +255,11 @@ export function MessageBubble({
     const centeredPoll = (
       <div ref={setRef} className="my-1.5 flex w-full flex-col items-center px-3">
         <div
+          tabIndex={antiPeekingActive ? 0 : undefined}
           className={cn(
             "w-full max-w-sm rounded-xl border border-border bg-card px-4 py-3 text-card-foreground shadow-xs",
             highlighted && "ring-2 ring-primary/60",
+            antiPeekingActive && ANTI_PEEKING_BUBBLE_BLUR_CLASS,
           )}
         >
           {isPreservedRecalled ? (
@@ -365,14 +379,14 @@ export function MessageBubble({
             size="icon-sm"
             aria-label={`Xem thông tin ${senderInfo.name}`}
             onClick={handleOpenSenderProfile}
-            className="relative mt-0.5 h-8 w-8 shrink-0 cursor-pointer rounded-full p-0 hover:bg-transparent hover:opacity-85"
+            className="group/thread relative mt-0.5 h-8 w-8 shrink-0 cursor-pointer rounded-full p-0 hover:bg-transparent hover:opacity-85"
           >
             <ChatBubbleAvatar
               id={senderInfo.id}
               name={senderInfo.name}
               avatarUrl={senderInfo.avatar}
               size={32}
-              className="mt-0"
+              className={cn("mt-0", antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS)}
             />
             {showAdminBadge ? (
               <GroupRoleKeyBadge
@@ -393,20 +407,26 @@ export function MessageBubble({
         )}
       >
         {isExternalGroupSenderLabel && senderInfo ? (
-          <div className="mb-1 px-0.5 text-xs font-medium text-muted-foreground select-none">
+          <div
+            tabIndex={antiPeekingActive ? 0 : undefined}
+            className={cn(
+              "mb-1 px-0.5 text-xs font-medium text-muted-foreground select-none",
+              antiPeekingActive && ANTI_PEEKING_ITEM_BLUR_CLASS,
+            )}
+          >
             {senderInfo.name}
           </div>
         ) : null}
         <ChatBubbleMessage
           variant={bubbleVariant}
+          tabIndex={antiPeekingActive ? 0 : undefined}
           className={cn(
             isBareMedia && "border-none bg-transparent p-0 shadow-none",
             isFlushMedia && "overflow-hidden p-0",
             isFlushRichCard && "border-border bg-card text-card-foreground",
             isRecalled && "italic opacity-70",
             isPreservedRecalled && "border border-dashed border-border/80 opacity-90",
-            antiPeekingActive &&
-              "blur-[6px] transition-[filter] duration-150 focus-within:blur-none hover:blur-none",
+            antiPeekingActive && ANTI_PEEKING_BUBBLE_BLUR_CLASS,
           )}
         >
           {!msg.is_outgoing &&

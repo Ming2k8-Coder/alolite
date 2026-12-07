@@ -1,8 +1,11 @@
 import { Pin } from "lucide-react";
+import { ANTI_PEEKING_THREAD_BLUR_CLASS } from "@/shared/domain/anti-peeking";
+import { cn } from "cn";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 import { Button } from "@/shared/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
 import { ScrollArea } from "@/shared/ui/scroll-area";
+import { selectAntiPeekingActive, useUIStore } from "@/stores";
 
 interface PinnedBarProps {
   pinnedMessages: ChatMessage[];
@@ -11,6 +14,7 @@ interface PinnedBarProps {
 }
 
 export function PinnedBar({ pinnedMessages, onJumpToPinned }: PinnedBarProps) {
+  const antiPeekingActive = useUIStore(selectAntiPeekingActive);
   const pinnedMessage = pinnedMessages.at(0);
   if (!pinnedMessage) return null;
 
@@ -20,11 +24,16 @@ export function PinnedBar({ pinnedMessages, onJumpToPinned }: PinnedBarProps) {
         type="button"
         variant="ghost"
         onClick={() => onJumpToPinned(pinnedMessage)}
-        className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden px-0 py-0 font-normal hover:bg-transparent hover:opacity-80"
+        className="group/thread flex h-auto min-w-0 flex-1 items-center justify-start gap-2 overflow-hidden px-0 py-0 font-normal hover:bg-transparent hover:opacity-80"
       >
         <Pin className="h-4 w-4 shrink-0 text-foreground" aria-hidden="true" />
         <span className="shrink-0 text-xs font-medium text-foreground">Ghim:</span>
-        <span className="truncate text-xs text-muted-foreground">
+        <span
+          className={cn(
+            "truncate text-xs text-muted-foreground",
+            antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+          )}
+        >
           {pinnedMessage.sender ? `${pinnedMessage.sender}: ` : ""}
           {pinnedMessage.text || "[Hình ảnh/Tập tin]"}
         </span>
@@ -54,10 +63,15 @@ export function PinnedBar({ pinnedMessages, onJumpToPinned }: PinnedBarProps) {
                     type="button"
                     variant="ghost"
                     onClick={() => onJumpToPinned(pm)}
-                    className="flex h-auto w-full cursor-pointer flex-col items-stretch gap-0.5 rounded-none px-3 py-2 text-left transition-colors hover:bg-accent"
+                    className="group/thread flex h-auto w-full cursor-pointer flex-col items-stretch gap-0.5 rounded-none px-3 py-2 text-left transition-colors hover:bg-accent"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-foreground">
+                      <span
+                        className={cn(
+                          "truncate text-xs font-medium text-foreground",
+                          antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                        )}
+                      >
                         {pm.sender || "Tin nhắn ghim"}
                       </span>
                       {pm.time ? (
@@ -66,7 +80,12 @@ export function PinnedBar({ pinnedMessages, onJumpToPinned }: PinnedBarProps) {
                         </span>
                       ) : null}
                     </div>
-                    <span className="line-clamp-2 text-xs text-muted-foreground">
+                    <span
+                      className={cn(
+                        "line-clamp-2 text-xs text-muted-foreground",
+                        antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS,
+                      )}
+                    >
                       {pm.text || "[Hình ảnh/Tập tin]"}
                     </span>
                   </Button>

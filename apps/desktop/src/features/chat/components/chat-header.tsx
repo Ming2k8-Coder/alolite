@@ -1,3 +1,7 @@
+import {
+  ANTI_PEEKING_ITEM_BLUR_CLASS,
+  ANTI_PEEKING_THREAD_BLUR_CLASS,
+} from "@/shared/domain/anti-peeking";
 import { resolvePeerPresence } from "@/shared/domain/presence";
 import {
   buildThreadLabelMap,
@@ -20,6 +24,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { cn } from "cn";
 import {
+  selectAntiPeekingActive,
   useCallStore,
   useChatStore,
   useContactsStore,
@@ -54,6 +59,7 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const setInfoDrawerView = useUIStore((s) => s.setInfoDrawerView);
   const setProfileModalUser = useUIStore((s) => s.setProfileModalUser);
+  const antiPeekingActive = useUIStore(selectAntiPeekingActive);
   const conversationLabels = useChatStore((s) => s.conversationLabels);
   const threadLabel = buildThreadLabelMap(conversationLabels).get(thread.id) ?? null;
   const memberCount = threadMemberCount(thread);
@@ -111,18 +117,28 @@ export function ChatHeader({ thread }: ChatHeaderProps) {
                   ? "Thông tin hội thoại"
                   : "Thông tin tài khoản"
             }
-            className="h-auto shrink-0 rounded-full p-0 hover:bg-transparent"
+            className="group/thread h-auto shrink-0 rounded-full p-0 hover:bg-transparent"
           >
-            <UserAvatar
-              id={thread.id}
-              name={thread.name}
-              avatarUrl={thread.avatar}
-              isGroup={thread.is_group}
-              size={38}
-            />
+            <span
+              className={cn("inline-flex", antiPeekingActive && ANTI_PEEKING_THREAD_BLUR_CLASS)}
+            >
+              <UserAvatar
+                id={thread.id}
+                name={thread.name}
+                avatarUrl={thread.avatar}
+                isGroup={thread.is_group}
+                size={38}
+              />
+            </span>
           </Button>
           <div className="min-w-0">
-            <h1 className="truncate text-sm font-semibold text-foreground">
+            <h1
+              tabIndex={antiPeekingActive ? 0 : undefined}
+              className={cn(
+                "truncate text-sm font-semibold text-foreground",
+                antiPeekingActive && ANTI_PEEKING_ITEM_BLUR_CLASS,
+              )}
+            >
               {thread.name || thread.id}
             </h1>
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
