@@ -119,7 +119,6 @@ describe("Domain Stores Architecture", () => {
     const chat = useChatStore.getState();
     expect("unreadCounts" in chat).toBe(false);
     expect("appendMessage" in chat).toBe(false);
-    expect("updateMessageDelivery" in chat).toBe(false);
     expect("setSending" in chat).toBe(false);
     expect("syncProgress" in chat).toBe(false);
     expect("lastSyncStats" in chat).toBe(false);

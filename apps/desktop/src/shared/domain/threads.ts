@@ -3,6 +3,7 @@ import {
   hasOriginalMessageContent,
   isOaMessage,
   isRecalledMessage,
+  mergeDeliveryState,
   RECALLED_PLACEHOLDER,
 } from "@/shared/domain/messages";
 import { extractPollIdFromMessage } from "@/shared/domain/polls";
@@ -333,6 +334,7 @@ export function reconcileSentMessage(thread: Thread, msg: ChatMessage): Thread {
     messages[existingIdx] = {
       ...existing,
       ...msg,
+      delivery: mergeDeliveryState(existing.delivery, msg.delivery),
       reply_to_id: msg.reply_to_id ?? existing.reply_to_id,
       reply_to_sender: msg.reply_to_sender ?? existing.reply_to_sender,
       reply_to_text: msg.reply_to_text ?? existing.reply_to_text,
@@ -623,6 +625,7 @@ function mergeMessages(
           ...m,
           kind: resolvedKind,
           is_recalled: isRecalled,
+          delivery: mergeDeliveryState(prev.delivery, m.delivery),
           sender: incNonNumeric ? m.sender : prev.sender || m.sender,
           sender_id: m.sender_id ?? prev.sender_id,
           reply_to_id: m.reply_to_id ?? prev.reply_to_id,

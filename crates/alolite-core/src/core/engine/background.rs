@@ -470,6 +470,15 @@ impl CoreEngine {
                 is_typing: typing_ev.is_typing,
             });
         }
+        for delivery_ev in
+            crate::protocol::messaging::unread::parse_delivery_status_events(ev.cmd, data_node, uin)
+        {
+            self.emit(CoreEvent::MessageDeliveryUpdated {
+                thread_id: delivery_ev.thread_id,
+                msg_id: delivery_ev.msg_id,
+                delivery: delivery_ev.delivery,
+            });
+        }
 
         if ev.is_voip_ish() {
             for item in crate::protocol::wire::iter_control_items(data_node) {

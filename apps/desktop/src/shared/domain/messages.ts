@@ -1,6 +1,7 @@
 import type {
   CallOutcome,
   ChatMessage,
+  DeliveryState,
   ContactCardPayload,
   RichCardPayload,
   StickerItem,
@@ -633,6 +634,25 @@ export function formatFileSize(desc?: string): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+const DELIVERY_RANK: Record<DeliveryState, number> = {
+  Unknown: 0,
+  Pending: 1,
+  DeliveryUnknown: 2,
+  Failed: 3,
+  ServerAccepted: 4,
+  Delivered: 5,
+  Read: 6,
+};
+
+export function mergeDeliveryState(
+  current?: DeliveryState,
+  incoming?: DeliveryState,
+): DeliveryState {
+  const cur: DeliveryState = current ?? "Unknown";
+  const inc: DeliveryState = incoming ?? "Unknown";
+  return DELIVERY_RANK[inc] > DELIVERY_RANK[cur] ? inc : cur;
+}
+
 export function resolveDeliveryLabel(
   msg: Pick<ChatMessage, "is_outgoing" | "delivery">,
 ): { label: string; emphasized: boolean } | null {
@@ -641,8 +661,17 @@ export function resolveDeliveryLabel(
   if (delivery === "seen" || delivery === "Read") {
     return { label: "· Đã xem", emphasized: true };
   }
-  if (delivery === "sent" || delivery === "ServerAccepted" || delivery === "Delivered") {
+  if (delivery === "delivered" || delivery === "Delivered") {
+    return { label: "· Đã nhận", emphasized: false };
+  }
+  if (delivery === "sent" || delivery === "ServerAccepted") {
     return { label: "· Đã gửi", emphasized: false };
+  }
+  if (delivery === "Pending") {
+    return { label: "· Đang gửi", emphasized: false };
+  }
+  if (delivery === "Failed") {
+    return { label: "· Gửi lỗi", emphasized: true };
   }
   return null;
 }

@@ -43,6 +43,7 @@ function commitOutgoingSentMessage(
     time: now,
     is_outgoing: true,
     ts: Date.now(),
+    delivery: "ServerAccepted",
     ...fields,
   };
   chat.reconcileSentMessageInThread(payload.thread_id, msg);
@@ -211,6 +212,16 @@ export function dispatchCoreEvent(event: CoreEventDto): void {
         event.payload.thread_id,
         event.payload.sender_id,
         event.payload.is_typing,
+      );
+      return;
+    }
+
+    case "MessageDeliveryUpdated": {
+      if (!auth.loggedIn) return;
+      chat.updateMessageDelivery(
+        event.payload.thread_id,
+        event.payload.msg_id,
+        event.payload.delivery,
       );
       return;
     }

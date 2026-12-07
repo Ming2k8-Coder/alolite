@@ -235,4 +235,55 @@ describe("useChatStore & core-event-router typing lifecycle (#335)", () => {
     expect(useChatStore.getState().typingByThread).toEqual({});
     expect(hasActiveTypingTimer()).toBe(false);
   });
+
+  it("routes MessageSent and MessageDeliveryUpdated monotonically across Sent, Delivered, Read, and ThreadsUpdated", () => {
+    useAuthStore.setState({ loggedIn: true, uin: "9999", displayName: "Me" });
+    useChatStore.getState().setThreads([makeThread("u1", false)]);
+
+    dispatchCoreEvent({
+      type: "MessageSent",
+      payload: {
+        client_message_id: "c1",
+        thread_id: "u1",
+        text: "first",
+        msg_id: "100",
+      },
+    });
+    dispatchCoreEvent({
+      type: "MessageSent",
+      payload: {
+        client_message_id: "c2",
+        thread_id: "u1",
+        text: "second",
+        msg_id: "200",
+      },
+    });
+    expect(useChatStore.getState().threadsById.u1?.messages.map((m) => m.delivery)).toEqual([
+      "ServerAccepted",
+      "ServerAccepted",
+    ]);
+
+    dispatchCoreEvent({
+      type: "MessageDeliveryUpdated",
+      payload: { thread_id: "u1", msg_id: "200", delivery: "Delivered" },
+    });
+    expect(useChatStore.getState().threadsById.u1?.messages.map((m) => m.delivery)).toEqual([
+      "Delivered",
+      "Delivered",
+    ]);
+
+    dispatchCoreEvent({
+      type: "MessageDeliveryUpdated",
+      payload: { thread_id: "u1", msg_id: "100", delivery: "Read" },
+    });
+    expect(useChatStore.getState().threadsById.u1?.messages.map((m) => m.delivery)).toEqual([
+      "Read",
+      "Delivered",
+    ]);
+
+    useChatStore
+      .getState()
+      .mergeThreadsUpdate([makeThread("u1", false, [makeMessage("100", "9999", true)])]);
+    expect(useChatStore.getState().threadsById.u1?.messages[0]?.delivery).toBe("Read");
+  });
 });
