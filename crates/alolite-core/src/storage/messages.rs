@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use anyhow::Result;
-use rusqlite::{params, CachedStatement, Connection};
+use rusqlite::{params, CachedStatement, Connection, OptionalExtension};
 
 use super::models::{MessageCursor, MessagePage, MessageStore, StoredMessage, StoredThread};
 use super::threads::upsert_thread_on_conn;
@@ -537,6 +537,20 @@ impl MessageStore {
 
     pub fn messages_for(&self, thread_id: &str, limit: usize) -> Result<Vec<StoredMessage>> {
         Ok(self.messages_page(thread_id, None, limit)?.messages)
+    }
+
+    pub fn get_message_by_id(&self, msg_id: &str) -> Result<Option<StoredMessage>> {
+        if msg_id.is_empty() {
+            return Ok(None);
+        }
+        let sql = format!(
+            "SELECT {} FROM messages WHERE msg_id = ?1 LIMIT 1",
+            StoredMessage::SELECT_COLS
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        stmt.query_row(params![msg_id], StoredMessage::from_row)
+            .optional()
+            .map_err(Into::into)
     }
 
     #[doc(hidden)]
