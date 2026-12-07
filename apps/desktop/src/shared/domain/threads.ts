@@ -1008,3 +1008,22 @@ export function resolveLastValidClientMessageId(thread: Thread): string {
   }
   return "";
 }
+
+export type GroupMemberRole = "owner" | "admin" | "member";
+
+export function getGroupMemberRole(
+  thread: Pick<Thread, "is_group" | "presentation">,
+  userId: string | null | undefined,
+): GroupMemberRole {
+  const uid = (userId ?? "").trim();
+  if (!thread.is_group || !uid) return "member";
+  const creator = (thread.presentation.creator_id ?? "").trim();
+  if (creator && creator !== "0" && creator === uid) {
+    return "owner";
+  }
+  const admins = thread.presentation.admin_ids ?? [];
+  if (admins.some((id) => id.trim() === uid)) {
+    return "admin";
+  }
+  return "member";
+}

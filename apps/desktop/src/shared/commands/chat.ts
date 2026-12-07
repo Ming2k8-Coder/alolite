@@ -5,6 +5,7 @@ import type {
   BankCardPayload,
   ContactCardPayload,
   GifItem,
+  GroupSettings,
   MessageDeleteTarget,
   OutgoingMention,
   UrlSafetyCheckResult,
@@ -149,6 +150,48 @@ export function sendReactSeen(
   reactionIds: string[],
 ): Promise<void> {
   return getIpcClient().sendReactSeen(threadId, isGroup, reactionIds);
+}
+
+export { formatIpcError } from "@/shared/api/ipc";
+
+export function createGroup(name: string, memberIds: string[]): Promise<void> {
+  return getIpcClient().createGroup(name, memberIds);
+}
+
+export function inviteGroupMembers(groupId: string, memberIds: string[]): Promise<void> {
+  return getIpcClient().inviteGroupMembers(groupId, memberIds);
+}
+
+export function removeGroupMember(groupId: string, memberId: string): Promise<void> {
+  return getIpcClient().removeGroupMember(groupId, memberId);
+}
+
+export function updateGroupName(groupId: string, name: string): Promise<void> {
+  return getIpcClient().updateGroupName(groupId, name);
+}
+
+export function updateGroupSettings(groupId: string, settings: GroupSettings): Promise<void> {
+  return getIpcClient().updateGroupSettings(groupId, settings);
+}
+
+export function addGroupAdmin(groupId: string, memberId: string): Promise<void> {
+  return getIpcClient().addGroupAdmin(groupId, memberId);
+}
+
+export function removeGroupAdmin(groupId: string, memberId: string): Promise<void> {
+  return getIpcClient().removeGroupAdmin(groupId, memberId);
+}
+
+export function changeGroupOwner(groupId: string, newOwnerId: string): Promise<void> {
+  return getIpcClient().changeGroupOwner(groupId, newOwnerId);
+}
+
+export function leaveGroup(groupId: string, silent = false): Promise<void> {
+  return getIpcClient().leaveGroup(groupId, silent);
+}
+
+export function disperseGroup(groupId: string): Promise<void> {
+  return getIpcClient().disperseGroup(groupId);
 }
 
 export function markThreadUnread(

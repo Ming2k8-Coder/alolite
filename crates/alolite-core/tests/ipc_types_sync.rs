@@ -269,7 +269,10 @@ pub fn generate_ipc_typescript() -> String {
                             );
                             f.optional = !is_core;
                         } else if type_name == "SidebarPresentation" {
-                            f.optional = matches!(field_name.as_ref(), "creator_id" | "admin_ids");
+                            f.optional = matches!(
+                                field_name.as_ref(),
+                                "creator_id" | "admin_ids" | "group_settings"
+                            );
                         } else if type_name == "Thread"
                             || type_name == "AppSettings"
                             || type_name == "UnreadState"

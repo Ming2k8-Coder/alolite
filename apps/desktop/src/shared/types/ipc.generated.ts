@@ -264,6 +264,7 @@ export type CardActionButton = {
 	action_id: string,
 	title: string,
 	href: string | null,
+	data?: string | null,
 };
 
 export type CatalogItem = {
@@ -503,6 +504,35 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	thread_id: string,
 	is_group: boolean,
 	pin: boolean,
+} } | { type: "CreateGroup"; payload: {
+	name: string,
+	member_ids: string[],
+} } | { type: "InviteGroupMembers"; payload: {
+	group_id: string,
+	member_ids: string[],
+} } | { type: "RemoveGroupMember"; payload: {
+	group_id: string,
+	member_id: string,
+} } | { type: "UpdateGroupName"; payload: {
+	group_id: string,
+	name: string,
+} } | { type: "UpdateGroupSettings"; payload: {
+	group_id: string,
+	settings: GroupSettings,
+} } | { type: "AddGroupAdmin"; payload: {
+	group_id: string,
+	member_id: string,
+} } | { type: "RemoveGroupAdmin"; payload: {
+	group_id: string,
+	member_id: string,
+} } | { type: "ChangeGroupOwner"; payload: {
+	group_id: string,
+	new_owner_id: string,
+} } | { type: "LeaveGroup"; payload: {
+	group_id: string,
+	silent: boolean,
+} } | { type: "DisperseGroup"; payload: {
+	group_id: string,
 } } | { type: "MarkThreadUnread"; payload: {
 	thread_id: string,
 	is_group: boolean,
@@ -676,6 +706,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	thread_id: string,
 	msg_id: string,
 	delivery: DeliveryState,
+	seen_uids: string[],
+	delivered_uids: string[],
 } } | { type: "MessageSent"; payload: {
 	client_message_id: string,
 	thread_id: string,
@@ -951,6 +983,28 @@ export type GifItem = {
 	thumb_url: string,
 	width: number,
 	height: number,
+};
+
+/**  Group permission & behavior flags (`GroupInfo.setting`). */
+export type GroupSettings = {
+	/**  Restrict changing group name & avatar to owner/admins (`blockName` = 1). */
+	block_name?: boolean,
+	/**  Restrict pinning messages, notes & polls to owner/admins (`setTopicOnly` = 1). */
+	set_topic_only?: boolean,
+	/**  Restrict creating notes & reminders to owner/admins (`lockCreatePost` = 1). */
+	lock_create_post?: boolean,
+	/**  Restrict creating polls to owner/admins (`lockCreatePoll` = 1). */
+	lock_create_poll?: boolean,
+	/**  Restrict sending messages to owner/admins (`lockSendMsg` = 1). */
+	lock_send_msg?: boolean,
+	/**  Require owner/admin approval for new members (`joinAppr` = 1). */
+	join_appr?: boolean,
+	/**  Highlight messages from owner/admins (`signAdminMsg` = 1). */
+	sign_admin_msg?: boolean,
+	/**  Allow new members to read recent messages (`enableMsgHistory` = 1). */
+	enable_msg_history?: boolean,
+	/**  Hide member list from non-admins (`lockViewMember` = 1). */
+	lock_view_member?: boolean,
 };
 
 export type ImportSummaryDto = {
@@ -1298,6 +1352,7 @@ export type SidebarPresentation = {
 	archived: boolean,
 	creator_id?: string | null,
 	admin_ids?: string[],
+	group_settings?: GroupSettings | null,
 };
 
 export type StickerItem = {

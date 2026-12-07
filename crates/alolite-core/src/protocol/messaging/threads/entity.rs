@@ -43,6 +43,32 @@ pub struct SidebarPresentation {
     pub archived: bool,
     pub creator_id: Option<String>,
     pub admin_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_settings: Option<GroupSettings>,
+}
+
+/// Group permission & behavior flags (`GroupInfo.setting`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct GroupSettings {
+    /// Restrict changing group name & avatar to owner/admins (`blockName` = 1).
+    pub block_name: bool,
+    /// Restrict pinning messages, notes & polls to owner/admins (`setTopicOnly` = 1).
+    pub set_topic_only: bool,
+    /// Restrict creating notes & reminders to owner/admins (`lockCreatePost` = 1).
+    pub lock_create_post: bool,
+    /// Restrict creating polls to owner/admins (`lockCreatePoll` = 1).
+    pub lock_create_poll: bool,
+    /// Restrict sending messages to owner/admins (`lockSendMsg` = 1).
+    pub lock_send_msg: bool,
+    /// Require owner/admin approval for new members (`joinAppr` = 1).
+    pub join_appr: bool,
+    /// Highlight messages from owner/admins (`signAdminMsg` = 1).
+    pub sign_admin_msg: bool,
+    /// Allow new members to read recent messages (`enableMsgHistory` = 1).
+    pub enable_msg_history: bool,
+    /// Hide member list from non-admins (`lockViewMember` = 1).
+    pub lock_view_member: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]

@@ -27,7 +27,7 @@ use crate::protocol::messaging::send::{
     MessageDeleteTarget,
 };
 use crate::protocol::messaging::stickers::send_sticker_with_client_id;
-use crate::protocol::messaging::unread::send_seen_v2;
+use crate::protocol::messaging::unread::{send_seen_v2_with_meta, SeenMessageMeta};
 use crate::protocol::messaging::{
     ChatMessage, GifItem, LinkMetadata, OutgoingMention, WireMessageRef,
 };
@@ -191,10 +191,19 @@ impl CoreEngine {
             Err(e) => {
                 crate::logger::log_error("core::send_message", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
-                    thread_id: to_id,
+                    thread_id: to_id.clone(),
                     text,
                     error: format_messaging_error("Không thể gửi tin nhắn", &e),
                 });
+                let err_str = e.to_string();
+                if is_group
+                    && (err_str.contains("error_code 161")
+                        || err_str.contains("code 161")
+                        || err_str.contains("error 161"))
+                {
+                    self.remove_dispersed_or_left_group(&start_uin, start_epoch, &to_id)
+                        .await;
+                }
                 let _ = self
                     .handle_rpc_expiry_if_needed(
                         &start_uin,
@@ -943,10 +952,302 @@ impl CoreEngine {
             last_seen_id,
             marked_unread: false,
         });
+        let meta = self.store.get_message_by_id(last_msg_id).await.map(|sm| {
+            SeenMessageMeta::from_stored(&sm.msg_type, &sm.sender_id, sm.ts, &sm.raw_json)
+        });
         let s = self.session_snapshot();
-        if let Err(err) = send_seen_v2(&s, thread_id, is_group, last_msg_id).await {
-            crate::logger::log_error("messaging", &format!("send_seen_v2: {err}"));
+        let has_meta = meta.is_some();
+        match send_seen_v2_with_meta(&s, thread_id, is_group, last_msg_id, meta.as_ref()).await {
+            Ok(ack) if !ack.is_ok() => {
+                crate::logger::log_tag(
+                    "messaging",
+                    crate::logger::LogLevel::Warn,
+                    &format!(
+                        "send_seen_v2 rejected (thread={thread_id}, msg={last_msg_id}, meta={has_meta}): error_code={:?} msg={:?}",
+                        ack.error_code, ack.error_message
+                    ),
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                crate::logger::log_error("messaging", &format!("send_seen_v2: {err}"));
+            }
         }
+    }
+
+    pub async fn create_group(&self, name: String, member_ids: Vec<String>) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        let res = crate::protocol::social::groups::create_group(&s, &name, &member_ids).await?;
+        let clean_gid = crate::protocol::wire::strip_group_prefix(&res.group_id).to_string();
+        let cached = self
+            .store
+            .load_cached_threads()
+            .await
+            .into_iter()
+            .find(|t| t.id == res.group_id || t.id == clean_gid);
+        let already_exists = res.is_existing || cached.is_some();
+        if already_exists {
+            self.refresh_group_thread(&res.group_id).await;
+            anyhow::bail!("Group with the same members and name already exists on Zalo");
+        }
+        let now_ms = crate::clock::now_ms() as i64;
+        let creator_id = s
+            .login
+            .as_ref()
+            .map(|l| l.uin.trim().to_string())
+            .filter(|id| !id.is_empty());
+        let mut thread = crate::protocol::messaging::threads::Thread {
+            id: res.group_id,
+            name: res.name,
+            is_group: true,
+            time: crate::clock::sidebar_time_at(now_ms, now_ms),
+            presentation: crate::protocol::messaging::threads::SidebarPresentation {
+                last_message_ts: now_ms,
+                creator_id,
+                member_count: Some((member_ids.len() + 1) as u64),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut batch = vec![thread.clone()];
+        crate::protocol::social::groups::resolve_thread_names(&s, &mut batch).await;
+        if let Some(enriched) = batch.into_iter().next() {
+            thread = enriched;
+        }
+        let uin = self.store.active_uin();
+        let epoch = self.store.current_epoch();
+        let persisted = self
+            .store
+            .persist_single_thread_for(&uin, epoch, thread.clone())
+            .await
+            .unwrap_or(thread);
+        self.emit(CoreEvent::ThreadsUpdated(vec![persisted]));
+        self.emit(CoreEvent::StatusUpdate("Đã tạo nhóm".into()));
+        Ok(())
+    }
+
+    pub(super) async fn remove_dispersed_or_left_group(
+        &self,
+        uin: &str,
+        epoch: u64,
+        group_id: &str,
+    ) {
+        let clean = crate::protocol::wire::strip_group_prefix(group_id).to_string();
+        let canonical_id = format!("g{clean}");
+        let aliases = vec![canonical_id.clone(), clean];
+        let _ = self
+            .store
+            .delete_thread_for(uin, epoch, aliases.clone())
+            .await;
+        self.emit(CoreEvent::ThreadDeleted {
+            thread_id: canonical_id,
+            aliases,
+        });
+    }
+
+    pub(super) async fn refresh_group_thread(&self, group_id: &str) {
+        let s = self.session_snapshot();
+        let clean = crate::protocol::wire::strip_group_prefix(group_id);
+        let canonical_id = format!("g{clean}");
+        if let Ok((_, rem_ids)) =
+            crate::protocol::social::groups::fetch_group_profiles(&s, &[canonical_id.clone()]).await
+        {
+            if rem_ids.contains(&canonical_id) || rem_ids.contains(clean) {
+                let uin = self.store.active_uin();
+                let epoch = self.store.current_epoch();
+                self.remove_dispersed_or_left_group(&uin, epoch, &canonical_id)
+                    .await;
+                return;
+            }
+        }
+        let existing = self
+            .store
+            .load_cached_threads()
+            .await
+            .into_iter()
+            .find(|t| t.id == canonical_id || t.id == clean);
+        let mut thread = existing.unwrap_or_else(|| crate::protocol::messaging::threads::Thread {
+            id: canonical_id.clone(),
+            is_group: true,
+            ..Default::default()
+        });
+        thread.presentation.members.clear();
+        thread.presentation.member_count = None;
+        let mut threads = vec![thread];
+        crate::protocol::social::groups::resolve_thread_names(&s, &mut threads).await;
+        if let Some(updated) = threads.into_iter().next() {
+            let uin = self.store.active_uin();
+            let epoch = self.store.current_epoch();
+            let persisted = self
+                .store
+                .persist_single_thread_for(&uin, epoch, updated.clone())
+                .await
+                .unwrap_or(updated);
+            self.emit(CoreEvent::ThreadsUpdated(vec![persisted]));
+        }
+    }
+
+    pub async fn invite_group_members(
+        &self,
+        group_id: String,
+        member_ids: Vec<String>,
+    ) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::invite_group_members(&s, &group_id, &member_ids).await?;
+        self.refresh_group_thread(&group_id).await;
+        self.emit(CoreEvent::StatusUpdate(
+            "Đã thêm thành viên vào nhóm".into(),
+        ));
+        Ok(())
+    }
+
+    pub async fn remove_group_member(
+        &self,
+        group_id: String,
+        member_id: String,
+    ) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::remove_group_member(&s, &group_id, &member_id).await?;
+        let clean = crate::protocol::wire::strip_group_prefix(&group_id);
+        let canonical_id = format!("g{clean}");
+        if let Some(mut existing) = self
+            .store
+            .load_cached_threads()
+            .await
+            .into_iter()
+            .find(|t| t.id == canonical_id || t.id == clean)
+        {
+            existing.presentation.members.retain(|m| m.id != member_id);
+            existing
+                .presentation
+                .admin_ids
+                .retain(|id| id != &member_id);
+            let uin = self.store.active_uin();
+            let epoch = self.store.current_epoch();
+            let _ = self
+                .store
+                .persist_single_thread_for(&uin, epoch, existing)
+                .await;
+        }
+        self.refresh_group_thread(&group_id).await;
+        self.emit(CoreEvent::StatusUpdate(
+            "Đã mời thành viên ra khỏi nhóm".into(),
+        ));
+        Ok(())
+    }
+
+    pub async fn update_group_name(&self, group_id: String, name: String) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::update_group_name(&s, &group_id, &name).await?;
+        self.refresh_group_thread(&group_id).await;
+        self.emit(CoreEvent::StatusUpdate("Đã cập nhật tên nhóm".into()));
+        Ok(())
+    }
+
+    pub async fn update_group_settings(
+        &self,
+        group_id: String,
+        settings: crate::protocol::messaging::GroupSettings,
+    ) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::update_group_settings(&s, &group_id, &settings).await?;
+        let clean = crate::protocol::wire::strip_group_prefix(&group_id);
+        let canonical_id = format!("g{clean}");
+        if let Some(mut existing) = self
+            .store
+            .load_cached_threads()
+            .await
+            .into_iter()
+            .find(|t| t.id == canonical_id || t.id == clean)
+        {
+            existing.presentation.group_settings = Some(settings);
+            let uin = self.store.active_uin();
+            let epoch = self.store.current_epoch();
+            let persisted = self
+                .store
+                .persist_single_thread_for(&uin, epoch, existing.clone())
+                .await
+                .unwrap_or(existing);
+            self.emit(CoreEvent::ThreadsUpdated(vec![persisted]));
+        } else {
+            self.refresh_group_thread(&group_id).await;
+        }
+        self.emit(CoreEvent::StatusUpdate("Đã cập nhật cài đặt nhóm".into()));
+        Ok(())
+    }
+
+    pub async fn add_group_admin(&self, group_id: String, member_id: String) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::add_group_admin(&s, &group_id, &member_id).await?;
+        self.refresh_group_thread(&group_id).await;
+        self.emit(CoreEvent::StatusUpdate("Đã chỉ định phó nhóm".into()));
+        Ok(())
+    }
+
+    pub async fn remove_group_admin(
+        &self,
+        group_id: String,
+        member_id: String,
+    ) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::remove_group_admin(&s, &group_id, &member_id).await?;
+        self.refresh_group_thread(&group_id).await;
+        self.emit(CoreEvent::StatusUpdate("Đã gỡ quyền phó nhóm".into()));
+        Ok(())
+    }
+
+    pub async fn change_group_owner(
+        &self,
+        group_id: String,
+        new_owner_id: String,
+    ) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::change_group_owner(&s, &group_id, &new_owner_id).await?;
+        self.refresh_group_thread(&group_id).await;
+        self.emit(CoreEvent::StatusUpdate(
+            "Đã chuyển quyền trưởng nhóm".into(),
+        ));
+        Ok(())
+    }
+
+    pub async fn leave_group(&self, group_id: String, silent: bool) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::leave_group(&s, &group_id, silent).await?;
+        let clean = crate::protocol::wire::strip_group_prefix(&group_id).to_string();
+        let canonical_id = format!("g{clean}");
+        let uin = self.store.active_uin();
+        let epoch = self.store.current_epoch();
+        let aliases = vec![canonical_id.clone(), clean];
+        let _ = self
+            .store
+            .delete_thread_for(&uin, epoch, aliases.clone())
+            .await;
+        self.emit(CoreEvent::ThreadDeleted {
+            thread_id: canonical_id,
+            aliases,
+        });
+        self.emit(CoreEvent::StatusUpdate("Đã rời nhóm".into()));
+        Ok(())
+    }
+
+    pub async fn disperse_group(&self, group_id: String) -> anyhow::Result<()> {
+        let s = self.session_snapshot();
+        crate::protocol::social::groups::disperse_group(&s, &group_id).await?;
+        let clean = crate::protocol::wire::strip_group_prefix(&group_id).to_string();
+        let canonical_id = format!("g{clean}");
+        let uin = self.store.active_uin();
+        let epoch = self.store.current_epoch();
+        let aliases = vec![canonical_id.clone(), clean];
+        let _ = self
+            .store
+            .delete_thread_for(&uin, epoch, aliases.clone())
+            .await;
+        self.emit(CoreEvent::ThreadDeleted {
+            thread_id: canonical_id,
+            aliases,
+        });
+        self.emit(CoreEvent::StatusUpdate("Đã giải tán nhóm".into()));
+        Ok(())
     }
 
     pub async fn send_attachment_bytes(
