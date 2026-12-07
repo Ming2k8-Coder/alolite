@@ -9,8 +9,9 @@ use crate::common::logger::{LogEntry, ScanFinding};
 use crate::protocol::auth::login::CaptchaChallenge;
 use crate::protocol::messaging::unread::MuteControlEvent;
 use crate::protocol::messaging::{
-    ChatMessage, ConversationLabelsSnapshot, CreatePollRequest, GifCategory, GifItem, LinkMetadata,
-    OutgoingMention, PollDetail, PollRealtimeUpdate, StickerItem, StickerPackInfo, Thread,
+    ChatMessage, ConversationLabelsSnapshot, CreatePollRequest, GifCategory, GifItem,
+    GroupSettings, LinkMetadata, OutgoingMention, PollDetail, PollRealtimeUpdate, StickerItem,
+    StickerPackInfo, Thread,
 };
 use crate::protocol::social::{FriendshipStatus, IncomingFriendRequest, PhoneLookupResult};
 use crate::services::account_manager::AccountProfile;
@@ -164,6 +165,8 @@ pub enum CoreEventDto {
         thread_id: String,
         msg_id: String,
         delivery: crate::protocol::messaging::DeliveryState,
+        seen_uids: Vec<String>,
+        delivered_uids: Vec<String>,
     },
     MessageSent {
         client_message_id: String,
@@ -495,10 +498,14 @@ impl From<CoreEvent> for CoreEventDto {
                 thread_id,
                 msg_id,
                 delivery,
+                seen_uids,
+                delivered_uids,
             } => Self::MessageDeliveryUpdated {
                 thread_id,
                 msg_id,
                 delivery,
+                seen_uids,
+                delivered_uids,
             },
             CoreEvent::ThreadsUpdated(threads) | CoreEvent::WsMessagesReceived(threads) => {
                 Self::ThreadsUpdated { threads }
@@ -1405,6 +1412,45 @@ pub enum CoreCommand {
         thread_id: String,
         is_group: bool,
         pin: bool,
+    },
+    CreateGroup {
+        name: String,
+        member_ids: Vec<String>,
+    },
+    InviteGroupMembers {
+        group_id: String,
+        member_ids: Vec<String>,
+    },
+    RemoveGroupMember {
+        group_id: String,
+        member_id: String,
+    },
+    UpdateGroupName {
+        group_id: String,
+        name: String,
+    },
+    UpdateGroupSettings {
+        group_id: String,
+        settings: GroupSettings,
+    },
+    AddGroupAdmin {
+        group_id: String,
+        member_id: String,
+    },
+    RemoveGroupAdmin {
+        group_id: String,
+        member_id: String,
+    },
+    ChangeGroupOwner {
+        group_id: String,
+        new_owner_id: String,
+    },
+    LeaveGroup {
+        group_id: String,
+        silent: bool,
+    },
+    DisperseGroup {
+        group_id: String,
     },
     MarkThreadUnread {
         thread_id: String,

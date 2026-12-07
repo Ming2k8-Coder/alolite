@@ -311,15 +311,30 @@ pub mod group {
         CommandSpec::new(11164, ApiDomain::File, "/api/group/sendpt");
     pub const STICKER: CommandSpec =
         CommandSpec::new(11165, ApiDomain::Group, "/api/group/sticker");
+    pub const DELIVERED: CommandSpec =
+        CommandSpec::new(11166, ApiDomain::Group, "/api/group/delivered");
+    pub const SEEN: CommandSpec = CommandSpec::new(11167, ApiDomain::Group, "/api/group/seen");
     pub const CREATE: CommandSpec = CommandSpec::new(11185, ApiDomain::Group, "/api/group/create");
     pub const CREATE_V2: CommandSpec =
         CommandSpec::new(12443, ApiDomain::Group, "/api/group/create/v2");
     pub const INVITE: CommandSpec = CommandSpec::new(11186, ApiDomain::Group, "/api/group/invite");
+    pub const INVITE_V2: CommandSpec =
+        CommandSpec::new(12444, ApiDomain::Group, "/api/group/invite/v2");
     pub const KICKOUT: CommandSpec =
         CommandSpec::new(11187, ApiDomain::Group, "/api/group/kickout");
     pub const UPDATE_INFO: CommandSpec =
         CommandSpec::new(11188, ApiDomain::Group, "/api/group/updateinfo");
     pub const LEAVE: CommandSpec = CommandSpec::new(11189, ApiDomain::Group, "/api/group/leave");
+    pub const ADMINS_ADD: CommandSpec =
+        CommandSpec::new(11814, ApiDomain::Group, "/api/group/admins/add");
+    pub const ADMINS_REMOVE: CommandSpec =
+        CommandSpec::new(11815, ApiDomain::Group, "/api/group/admins/remove");
+    pub const SETTING_UPDATE: CommandSpec =
+        CommandSpec::new(11816, ApiDomain::Group, "/api/group/setting/update");
+    pub const DISPERSE: CommandSpec =
+        CommandSpec::new(11832, ApiDomain::Group, "/api/group/disperse");
+    pub const CHANGE_OWNER: CommandSpec =
+        CommandSpec::new(10063, ApiDomain::Group, "/api/group/change-owner");
     pub const FORWARD: CommandSpec = CommandSpec::new(11818, ApiDomain::File, "/api/group/forward");
     pub const SHARE_FILE: CommandSpec =
         CommandSpec::new(11190, ApiDomain::File, "/api/group/sharefile");

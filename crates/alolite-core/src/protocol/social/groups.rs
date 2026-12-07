@@ -47,6 +47,55 @@ pub struct GroupInfoWireData {
     pub creator_id: Option<Value>,
     #[serde(rename = "adminIds")]
     pub admin_ids: Vec<Value>,
+    pub setting: Option<GroupSettingWireData>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupSettingWireData {
+    #[serde(rename = "blockName")]
+    pub block_name: Option<Value>,
+    #[serde(rename = "setTopicOnly")]
+    pub set_topic_only: Option<Value>,
+    #[serde(rename = "lockCreatePost")]
+    pub lock_create_post: Option<Value>,
+    #[serde(rename = "lockCreatePoll")]
+    pub lock_create_poll: Option<Value>,
+    #[serde(rename = "lockSendMsg")]
+    pub lock_send_msg: Option<Value>,
+    #[serde(rename = "joinAppr")]
+    pub join_appr: Option<Value>,
+    #[serde(rename = "signAdminMsg")]
+    pub sign_admin_msg: Option<Value>,
+    #[serde(rename = "enableMsgHistory")]
+    pub enable_msg_history: Option<Value>,
+    #[serde(rename = "lockViewMember")]
+    pub lock_view_member: Option<Value>,
+}
+
+fn wire_flag_bool(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => matches!(s.trim(), "1" | "true"),
+        _ => false,
+    }
+}
+
+impl GroupSettingWireData {
+    pub fn to_group_settings(&self) -> crate::protocol::messaging::GroupSettings {
+        crate::protocol::messaging::GroupSettings {
+            block_name: wire_flag_bool(self.block_name.as_ref()),
+            set_topic_only: wire_flag_bool(self.set_topic_only.as_ref()),
+            lock_create_post: wire_flag_bool(self.lock_create_post.as_ref()),
+            lock_create_poll: wire_flag_bool(self.lock_create_poll.as_ref()),
+            lock_send_msg: wire_flag_bool(self.lock_send_msg.as_ref()),
+            join_appr: wire_flag_bool(self.join_appr.as_ref()),
+            sign_admin_msg: wire_flag_bool(self.sign_admin_msg.as_ref()),
+            enable_msg_history: wire_flag_bool(self.enable_msg_history.as_ref()),
+            lock_view_member: wire_flag_bool(self.lock_view_member.as_ref()),
+        }
+    }
 }
 
 impl GroupInfoWireData {
@@ -391,8 +440,9 @@ pub async fn get_groups(s: &Session) -> Result<Vec<Thread>> {
                             .filter_map(value_str)
                             .filter(|id| id != "0")
                             .collect();
-                        if !admins.is_empty() {
-                            g.presentation.admin_ids = admins;
+                        g.presentation.admin_ids = admins;
+                        if let Some(setting) = info.setting.as_ref() {
+                            g.presentation.group_settings = Some(setting.to_group_settings());
                         }
                         if g.preview.is_empty() {
                             let n_mem = info.total_member();
@@ -533,7 +583,8 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
                     || t.preview.is_empty()
                     || t.avatar.as_deref().unwrap_or("").is_empty()
                     || t.presentation.member_count.is_none()
-                    || t.presentation.members.is_empty())
+                    || t.presentation.members.is_empty()
+                    || t.presentation.group_settings.is_none())
         })
         .map(|t| t.id.clone())
         .collect();
@@ -652,8 +703,9 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
                     .filter_map(value_str)
                     .filter(|id| id != "0")
                     .collect();
-                if !admins.is_empty() {
-                    t.presentation.admin_ids = admins;
+                t.presentation.admin_ids = admins;
+                if let Some(setting) = info.setting.as_ref() {
+                    t.presentation.group_settings = Some(setting.to_group_settings());
                 }
                 let (all_mids, tot) = extract_all_group_member_ids(info);
                 if tot > 0 {
@@ -775,6 +827,270 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct CreateGroupDataWireData {
+    #[serde(rename = "groupId", alias = "grid", alias = "gid")]
+    group_id: Option<Value>,
+    #[serde(rename = "existGroup", alias = "isExistGroup")]
+    exist_group: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateGroupResult {
+    pub group_id: String,
+    pub name: String,
+    pub is_existing: bool,
+}
+
+fn build_create_group_params(
+    client_id: u64,
+    name: &str,
+    member_ids: &[String],
+    imei: &str,
+) -> Value {
+    let trimmed = name.trim();
+    let name_changed = if trimmed.is_empty() { 0 } else { 1 };
+    let member_types: Vec<i64> = vec![-1; member_ids.len()];
+    json!({
+        "clientId": client_id,
+        "gname": trimmed,
+        "gdesc": Value::Null,
+        "members": member_ids,
+        "memberTypes": member_types,
+        "nameChanged": name_changed,
+        "createLink": 1,
+        "clientLang": "vi",
+        "imei": imei,
+        "groupType": 1,
+    })
+}
+
+pub async fn create_group(
+    s: &Session,
+    name: &str,
+    member_ids: &[String],
+) -> Result<CreateGroupResult> {
+    require_login(s)?;
+    if name.trim().is_empty() {
+        anyhow::bail!("Group name must not be empty");
+    }
+    let clean_members: Vec<String> = member_ids
+        .iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if clean_members.is_empty() {
+        anyhow::bail!("Select at least 1 member to create a group");
+    }
+    let client_id = crate::protocol::wire::next_client_message_id();
+    let params = build_create_group_params(client_id, name, &clean_members, &s.imei);
+    let dec = s.api_get(registry::group::CREATE_V2, Some(&params)).await?;
+    check_group_api_error(&dec, "Create group failed")?;
+    let root = unwrap_data(&dec);
+    let parsed: CreateGroupDataWireData = serde_json::from_value(root.clone()).unwrap_or_default();
+    let gid = parsed
+        .group_id
+        .as_ref()
+        .and_then(value_str)
+        .ok_or_else(|| anyhow::anyhow!("Server did not return groupId"))?;
+    Ok(CreateGroupResult {
+        group_id: format!("g{}", strip_group_prefix(&gid)),
+        name: if name.trim().is_empty() {
+            format!("Nhóm {}", strip_group_prefix(&gid))
+        } else {
+            name.trim().to_string()
+        },
+        is_existing: wire_flag_bool(parsed.exist_group.as_ref()),
+    })
+}
+
+fn check_group_api_error(dec: &Value, default_msg: &str) -> Result<()> {
+    let env = crate::protocol::wire::ErrorEnvelopeWireData::parse(dec);
+    if env.code_opt().unwrap_or(0) != 0 {
+        let code = env.code_opt().unwrap_or(-1);
+        let msg = if env.message().is_empty() {
+            default_msg
+        } else {
+            env.message()
+        };
+        anyhow::bail!("{msg} (code {code})");
+    }
+    Ok(())
+}
+
+pub(crate) fn build_invite_members_params(
+    group_id: &str,
+    member_ids: &[String],
+    imei: &str,
+) -> Value {
+    let clean_gid = strip_group_prefix(group_id);
+    let member_types: Vec<i64> = vec![-1; member_ids.len()];
+    json!({
+        "grid": clean_gid,
+        "members": member_ids,
+        "memberTypes": member_types,
+        "imei": imei,
+        "clientLang": "vi",
+    })
+}
+
+pub async fn invite_group_members(
+    s: &Session,
+    group_id: &str,
+    member_ids: &[String],
+) -> Result<()> {
+    require_login(s)?;
+    let clean_members: Vec<String> = member_ids
+        .iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if clean_members.is_empty() {
+        anyhow::bail!("Select at least 1 member");
+    }
+    let body = build_invite_members_params(group_id, &clean_members, &s.imei);
+    let dec = s.api_post(registry::group::INVITE_V2, Some(&body)).await?;
+    check_group_api_error(&dec, "Group invite failed")
+}
+
+pub async fn remove_group_member(s: &Session, group_id: &str, member_id: &str) -> Result<()> {
+    require_login(s)?;
+    let body = json!({
+        "grid": strip_group_prefix(group_id),
+        "members": [member_id.trim()],
+        "imei": s.imei,
+    });
+    let dec = s.api_post(registry::group::KICKOUT, Some(&body)).await?;
+    check_group_api_error(&dec, "Group kickout failed")
+}
+
+pub async fn update_group_name(s: &Session, group_id: &str, name: &str) -> Result<()> {
+    require_login(s)?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Group name must not be empty");
+    }
+    let body = json!({
+        "grid": strip_group_prefix(group_id),
+        "gname": trimmed,
+        "imei": s.imei,
+    });
+    let dec = s
+        .api_post(registry::group::UPDATE_INFO, Some(&body))
+        .await?;
+    check_group_api_error(&dec, "Group rename failed")
+}
+
+pub(crate) fn build_update_group_settings_params(
+    group_id: &str,
+    settings: &crate::protocol::messaging::GroupSettings,
+    imei: &str,
+) -> Value {
+    let flag = |b: bool| if b { 1 } else { 0 };
+    json!({
+        "grid": strip_group_prefix(group_id),
+        "imei": imei,
+        "blockName": flag(settings.block_name),
+        "setTopicOnly": flag(settings.set_topic_only),
+        "lockCreatePost": flag(settings.lock_create_post),
+        "lockCreatePoll": flag(settings.lock_create_poll),
+        "lockSendMsg": flag(settings.lock_send_msg),
+        "joinAppr": flag(settings.join_appr),
+        "signAdminMsg": flag(settings.sign_admin_msg),
+        "enableMsgHistory": flag(settings.enable_msg_history),
+        "lockViewMember": flag(settings.lock_view_member),
+    })
+}
+
+pub async fn update_group_settings(
+    s: &Session,
+    group_id: &str,
+    settings: &crate::protocol::messaging::GroupSettings,
+) -> Result<()> {
+    require_login(s)?;
+    let params = build_update_group_settings_params(group_id, settings, &s.imei);
+    let dec = s
+        .api_get(registry::group::SETTING_UPDATE, Some(&params))
+        .await?;
+    check_group_api_error(&dec, "Group settings update failed")
+}
+
+async fn update_group_admin_role(
+    s: &Session,
+    spec: registry::CommandSpec,
+    group_id: &str,
+    member_id: &str,
+    default_msg: &str,
+) -> Result<()> {
+    require_login(s)?;
+    let params = json!({
+        "grid": strip_group_prefix(group_id),
+        "members": [member_id.trim()],
+        "imei": s.imei,
+    });
+    let dec = s.api_get(spec, Some(&params)).await?;
+    check_group_api_error(&dec, default_msg)
+}
+
+pub async fn add_group_admin(s: &Session, group_id: &str, member_id: &str) -> Result<()> {
+    update_group_admin_role(
+        s,
+        registry::group::ADMINS_ADD,
+        group_id,
+        member_id,
+        "Add group admin failed",
+    )
+    .await
+}
+
+pub async fn remove_group_admin(s: &Session, group_id: &str, member_id: &str) -> Result<()> {
+    update_group_admin_role(
+        s,
+        registry::group::ADMINS_REMOVE,
+        group_id,
+        member_id,
+        "Remove group admin failed",
+    )
+    .await
+}
+
+pub async fn change_group_owner(s: &Session, group_id: &str, new_owner_id: &str) -> Result<()> {
+    require_login(s)?;
+    let body = json!({
+        "grid": strip_group_prefix(group_id),
+        "newAdminId": new_owner_id.trim(),
+        "imei": s.imei,
+        "language": "vi",
+    });
+    let dec = s
+        .api_post(registry::group::CHANGE_OWNER, Some(&body))
+        .await?;
+    check_group_api_error(&dec, "Change group owner failed")
+}
+
+pub async fn leave_group(s: &Session, group_id: &str, silent: bool) -> Result<()> {
+    require_login(s)?;
+    let body = json!({
+        "grids": [strip_group_prefix(group_id)],
+        "imei": s.imei,
+        "silent": if silent { 1 } else { 0 },
+        "language": "vi",
+    });
+    let dec = s.api_post(registry::group::LEAVE, Some(&body)).await?;
+    check_group_api_error(&dec, "Leave group failed")
+}
+
+pub async fn disperse_group(s: &Session, group_id: &str) -> Result<()> {
+    require_login(s)?;
+    let body = json!({
+        "grid": strip_group_prefix(group_id),
+        "imei": s.imei,
+    });
+    let dec = s.api_post(registry::group::DISPERSE, Some(&body)).await?;
+    check_group_api_error(&dec, "Disperse group failed")
 }
 
 #[cfg(test)]
@@ -912,5 +1228,39 @@ mod tests {
         let _ = bad_ph.join().unwrap();
         assert_eq!(good_gh.join().unwrap().len(), 1);
         assert_eq!(good_ph.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn build_create_group_params_matches_v2_wire_shape() {
+        let params =
+            build_create_group_params(12345, "Test 2 người", &["2001".to_string()], "imei-1");
+        assert_eq!(params["clientId"], 12345);
+        assert_eq!(params["gname"], "Test 2 người");
+        assert_eq!(params["members"], json!(["2001"]));
+        assert_eq!(params["memberTypes"], json!([-1]));
+        assert_eq!(params["nameChanged"], 1);
+        assert_eq!(params["createLink"], 1);
+        assert_eq!(params["groupType"], 1);
+    }
+
+    #[test]
+    fn build_invite_and_settings_params_match_wire_shape() {
+        let inv = build_invite_members_params("g123", &["u1".into(), "u2".into()], "imei-1");
+        assert_eq!(inv["grid"], "123");
+        assert_eq!(inv["members"], json!(["u1", "u2"]));
+        assert_eq!(inv["memberTypes"], json!([-1, -1]));
+
+        let settings = crate::protocol::messaging::threads::GroupSettings {
+            block_name: true,
+            sign_admin_msg: true,
+            enable_msg_history: true,
+            ..Default::default()
+        };
+        let upd = build_update_group_settings_params("g123", &settings, "imei-1");
+        assert_eq!(upd["grid"], "123");
+        assert_eq!(upd["blockName"], 1);
+        assert_eq!(upd["lockSendMsg"], 0);
+        assert_eq!(upd["signAdminMsg"], 1);
+        assert_eq!(upd["enableMsgHistory"], 1);
     }
 }

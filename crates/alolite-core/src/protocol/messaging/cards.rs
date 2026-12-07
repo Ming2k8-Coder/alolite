@@ -28,6 +28,8 @@ pub struct CardActionButton {
     pub action_id: String,
     pub title: String,
     pub href: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
@@ -165,6 +167,7 @@ struct CardActionWireData {
     label: Option<Value>,
     href: Option<Value>,
     url: Option<Value>,
+    data: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -264,6 +267,14 @@ fn parse_action_buttons(items: Option<&[Value]>) -> Vec<CardActionButton> {
                 .or_else(|| field_str(w.url.as_ref()))
                 .as_deref()
                 .and_then(sanitize_http_url);
+            let data = w.data.as_ref().and_then(|val| match val {
+                Value::String(s) => {
+                    let trimmed = s.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_string())
+                }
+                Value::Object(_) | Value::Array(_) => serde_json::to_string(val).ok(),
+                _ => None,
+            });
             if action_id.is_empty() && title.is_empty() && href.is_none() {
                 return None;
             }
@@ -271,6 +282,7 @@ fn parse_action_buttons(items: Option<&[Value]>) -> Vec<CardActionButton> {
                 action_id,
                 title,
                 href,
+                data,
             })
         })
         .collect()

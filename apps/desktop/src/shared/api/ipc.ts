@@ -24,6 +24,7 @@ import type {
   BankCardPayload,
   ContactCardPayload,
   GifItem,
+  GroupSettings,
   ImportSummaryDto,
   MessageDeleteTarget,
   OutgoingMention,
@@ -385,6 +386,56 @@ export const ipc = {
     dispatchStrict({
       type: "PinThread",
       payload: { thread_id: threadId, is_group: isGroup, pin },
+    }),
+  createGroup: (name: string, memberIds: string[]) =>
+    dispatchStrict({
+      type: "CreateGroup",
+      payload: { name, member_ids: memberIds },
+    }),
+  inviteGroupMembers: (groupId: string, memberIds: string[]) =>
+    dispatchStrict({
+      type: "InviteGroupMembers",
+      payload: { group_id: groupId, member_ids: memberIds },
+    }),
+  removeGroupMember: (groupId: string, memberId: string) =>
+    dispatchStrict({
+      type: "RemoveGroupMember",
+      payload: { group_id: groupId, member_id: memberId },
+    }),
+  updateGroupName: (groupId: string, name: string) =>
+    dispatchStrict({
+      type: "UpdateGroupName",
+      payload: { group_id: groupId, name },
+    }),
+  updateGroupSettings: (groupId: string, settings: GroupSettings) =>
+    dispatchStrict({
+      type: "UpdateGroupSettings",
+      payload: { group_id: groupId, settings },
+    }),
+  addGroupAdmin: (groupId: string, memberId: string) =>
+    dispatchStrict({
+      type: "AddGroupAdmin",
+      payload: { group_id: groupId, member_id: memberId },
+    }),
+  removeGroupAdmin: (groupId: string, memberId: string) =>
+    dispatchStrict({
+      type: "RemoveGroupAdmin",
+      payload: { group_id: groupId, member_id: memberId },
+    }),
+  changeGroupOwner: (groupId: string, newOwnerId: string) =>
+    dispatchStrict({
+      type: "ChangeGroupOwner",
+      payload: { group_id: groupId, new_owner_id: newOwnerId },
+    }),
+  leaveGroup: (groupId: string, silent = false) =>
+    dispatchStrict({
+      type: "LeaveGroup",
+      payload: { group_id: groupId, silent },
+    }),
+  disperseGroup: (groupId: string) =>
+    dispatchStrict({
+      type: "DisperseGroup",
+      payload: { group_id: groupId },
     }),
   markThreadUnread: (threadId: string, isGroup: boolean, unread: boolean) =>
     dispatch({

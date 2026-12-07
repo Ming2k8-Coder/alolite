@@ -25,7 +25,7 @@ pub use polls::{CreatePollRequest, PollDetail, PollOption, PollRealtimeUpdate, P
 pub use send::MessageDeleteTarget;
 pub use stickers::{StickerItem, StickerPackInfo};
 pub use threads::{
-    ChatMessage, ConversationLabel, ConversationLabelsSnapshot, RecallPolicy, Thread,
-    RECALLED_PLACEHOLDER,
+    ChatMessage, ConversationLabel, ConversationLabelsSnapshot, GroupSettings, RecallPolicy,
+    Thread, RECALLED_PLACEHOLDER,
 };
 pub use unread::MuteSnapshot;

@@ -252,6 +252,81 @@ impl CoreEngine {
                     .await
                     .map_err(CoreErrorDto::from_error)?;
             }
+            CoreCommand::CreateGroup { name, member_ids } => {
+                self.require_authenticated().await?;
+                self.create_group(name, member_ids)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::InviteGroupMembers {
+                group_id,
+                member_ids,
+            } => {
+                self.require_authenticated().await?;
+                self.invite_group_members(group_id, member_ids)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::RemoveGroupMember {
+                group_id,
+                member_id,
+            } => {
+                self.require_authenticated().await?;
+                self.remove_group_member(group_id, member_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::UpdateGroupName { group_id, name } => {
+                self.require_authenticated().await?;
+                self.update_group_name(group_id, name)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::UpdateGroupSettings { group_id, settings } => {
+                self.require_authenticated().await?;
+                self.update_group_settings(group_id, settings)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::AddGroupAdmin {
+                group_id,
+                member_id,
+            } => {
+                self.require_authenticated().await?;
+                self.add_group_admin(group_id, member_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::RemoveGroupAdmin {
+                group_id,
+                member_id,
+            } => {
+                self.require_authenticated().await?;
+                self.remove_group_admin(group_id, member_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::ChangeGroupOwner {
+                group_id,
+                new_owner_id,
+            } => {
+                self.require_authenticated().await?;
+                self.change_group_owner(group_id, new_owner_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::LeaveGroup { group_id, silent } => {
+                self.require_authenticated().await?;
+                self.leave_group(group_id, silent)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
+            CoreCommand::DisperseGroup { group_id } => {
+                self.require_authenticated().await?;
+                self.disperse_group(group_id)
+                    .await
+                    .map_err(CoreErrorDto::from_error)?;
+            }
             CoreCommand::MarkThreadUnread {
                 thread_id,
                 is_group,

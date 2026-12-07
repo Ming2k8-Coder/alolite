@@ -1017,7 +1017,20 @@ impl CoreEngine {
             let ack = transport
                 .delete_conversation(thread_id, is_group, &anchor)
                 .await?;
-            ensure_ack_ok(ack, "Xóa hội thoại")?;
+            let is_gone_group =
+                is_group && !ack.is_ok() && matches!(ack.err_code(), Some(161 | 166 | 102 | 170));
+            if is_gone_group {
+                crate::logger::log_tag(
+                    "threads",
+                    crate::logger::LogLevel::Info,
+                    &format!(
+                        "delete_thread: group {thread_id} is gone/inaccessible on server (code={:?}); deleting local data",
+                        ack.err_code()
+                    ),
+                );
+            } else {
+                ensure_ack_ok(ack, "Xóa hội thoại")?;
+            }
         } else {
             crate::logger::log_tag(
                 "threads",
