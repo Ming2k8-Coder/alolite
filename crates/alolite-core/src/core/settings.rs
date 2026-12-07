@@ -160,7 +160,11 @@ impl AppSettings {
     }
 
     pub fn apply_privacy_blockers(&self, policy: &crate::protocol::session::PrivacyPolicy) {
-        policy.set(self.block_typing, self.block_delivered, self.block_seen);
+        policy.set(
+            self.block_typing,
+            self.block_delivered,
+            self.block_seen || !self.show_seen_status,
+        );
     }
 
     pub fn apply_account_privacy_settings(
@@ -272,15 +276,7 @@ impl AppSettings {
             quick_message_status: patch.quick_message_status,
             two_factor_enabled: None,
         };
-        let mut changed = self.apply_account_privacy_settings(&remote);
-        if let Some(v) = patch.show_seen_status {
-            let block_seen = !v;
-            if self.block_seen != block_seen {
-                self.block_seen = block_seen;
-                changed = true;
-            }
-        }
-        changed
+        self.apply_account_privacy_settings(&remote)
     }
 }
 
@@ -356,8 +352,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_account_privacy_patch_keeps_block_seen_in_sync() {
+    fn apply_account_privacy_patch_preserves_local_block_seen_config() {
         let mut settings = AppSettings::default();
+        settings.block_seen = false;
         let patch = AccountPrivacyPatch {
             show_seen_status: Some(false),
             archived_chat_status: Some(true),
@@ -365,8 +362,12 @@ mod tests {
         };
         assert!(settings.apply_account_privacy_patch(&patch));
         assert!(!settings.show_seen_status);
-        assert!(settings.block_seen);
+        assert!(!settings.block_seen);
         assert!(settings.archived_chat_status);
+
+        let policy = crate::protocol::session::PrivacyPolicy::default();
+        settings.apply_privacy_blockers(&policy);
+        assert!(policy.block_seen());
     }
 
     #[test]

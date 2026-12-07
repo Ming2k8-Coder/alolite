@@ -61,14 +61,14 @@ type SettingsWriterFn = Arc<dyn Fn(&AppSettings, &Path) + Send + Sync>;
 
 struct SettingsState {
     current: AppSettings,
-    pending_disk_write: Option<AppSettings>,
+    settings_path: PathBuf,
+    pending_disk_write: Option<(AppSettings, PathBuf)>,
     writer_active: bool,
 }
 
 pub(super) struct SettingsOwner {
     state: Arc<StdMutex<SettingsState>>,
     flushed: Arc<tokio::sync::Notify>,
-    settings_path: PathBuf,
     persist_to_disk: bool,
     writer: SettingsWriterFn,
 }
@@ -92,11 +92,11 @@ impl SettingsOwner {
         Self {
             state: Arc::new(StdMutex::new(SettingsState {
                 current: initial,
+                settings_path,
                 pending_disk_write: None,
                 writer_active: false,
             })),
             flushed: Arc::new(tokio::sync::Notify::new()),
-            settings_path,
             persist_to_disk,
             writer,
         }
@@ -121,7 +121,7 @@ impl SettingsOwner {
             f(&mut guard.current);
             let snap = guard.current.clone();
             if self.persist_to_disk {
-                guard.pending_disk_write = Some(snap.clone());
+                guard.pending_disk_write = Some((snap.clone(), guard.settings_path.clone()));
                 if !guard.writer_active {
                     guard.writer_active = true;
                     should_spawn = true;
@@ -147,7 +147,7 @@ impl SettingsOwner {
             }
             let snap = guard.current.clone();
             if self.persist_to_disk {
-                guard.pending_disk_write = Some(snap.clone());
+                guard.pending_disk_write = Some((snap.clone(), guard.settings_path.clone()));
                 if !guard.writer_active {
                     guard.writer_active = true;
                     should_spawn = true;
@@ -161,16 +161,36 @@ impl SettingsOwner {
         Some(snapshot)
     }
 
+    pub(super) fn switch_path(
+        &self,
+        next_path: PathBuf,
+        fallback_global_path: &Path,
+    ) -> AppSettings {
+        let loaded = if self.persist_to_disk {
+            if next_path.exists() {
+                AppSettings::load(&next_path)
+            } else {
+                AppSettings::load(fallback_global_path)
+            }
+        } else {
+            self.snapshot()
+        };
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.settings_path = next_path;
+        guard.current = loaded.clone();
+        guard.pending_disk_write = None;
+        loaded
+    }
+
     fn spawn_disk_writer(&self) {
         let state = Arc::clone(&self.state);
         let flushed = Arc::clone(&self.flushed);
-        let path = self.settings_path.clone();
         let writer = Arc::clone(&self.writer);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(Self::drain_disk_writes(state, flushed, path, writer));
+            handle.spawn(Self::drain_disk_writes(state, flushed, writer));
         } else {
             std::thread::spawn(move || {
-                Self::drain_disk_writes_blocking(state, flushed, path, writer);
+                Self::drain_disk_writes_blocking(state, flushed, writer);
             });
         }
     }
@@ -178,22 +198,22 @@ impl SettingsOwner {
     async fn drain_disk_writes(
         state: Arc<StdMutex<SettingsState>>,
         flushed: Arc<tokio::sync::Notify>,
-        path: PathBuf,
         writer: SettingsWriterFn,
     ) {
         loop {
-            let next = {
+            let Some((next, path_clone)) = ({
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 match guard.pending_disk_write.take() {
-                    Some(s) => s,
+                    Some(pair) => Some(pair),
                     None => {
                         guard.writer_active = false;
                         flushed.notify_waiters();
-                        return;
+                        None
                     }
                 }
+            }) else {
+                return;
             };
-            let path_clone = path.clone();
             let writer_clone = Arc::clone(&writer);
             if let Err(err) = tokio::task::spawn_blocking(move || {
                 writer_clone(&next, &path_clone);
@@ -211,20 +231,21 @@ impl SettingsOwner {
     fn drain_disk_writes_blocking(
         state: Arc<StdMutex<SettingsState>>,
         flushed: Arc<tokio::sync::Notify>,
-        path: PathBuf,
         writer: SettingsWriterFn,
     ) {
         loop {
-            let next = {
+            let Some((next, path)) = ({
                 let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                 match guard.pending_disk_write.take() {
-                    Some(s) => s,
+                    Some(pair) => Some(pair),
                     None => {
                         guard.writer_active = false;
                         flushed.notify_waiters();
-                        return;
+                        None
                     }
                 }
+            }) else {
+                return;
             };
             writer(&next, &path);
         }
@@ -493,6 +514,17 @@ impl CoreEngine {
     #[must_use]
     pub fn paths(&self) -> &AppPaths {
         &self.paths
+    }
+
+    pub(super) fn switch_account_settings(&self, uin: &str) {
+        let paths = self.paths();
+        let next_path = paths.account_settings_file(uin);
+        let global_path = paths.settings_file();
+        let loaded = self.settings.switch_path(next_path, &global_path);
+        if let Ok(guard) = self.session.lock() {
+            loaded.apply_privacy_blockers(&guard.privacy);
+        }
+        self.emit(CoreEvent::SettingsUpdated(loaded));
     }
 
     pub fn settings(&self) -> AppSettings {

@@ -74,6 +74,15 @@ impl AppPaths {
     }
 
     #[must_use]
+    pub fn account_settings_file(&self, uin: &str) -> PathBuf {
+        if uin.trim().is_empty() {
+            return self.settings_file();
+        }
+        let safe = safe_account_segment(uin);
+        self.accounts_dir().join(format!("{safe}_settings.json"))
+    }
+
+    #[must_use]
     pub fn account_threads_cache_file(&self, uin: &str) -> PathBuf {
         let safe = safe_account_segment(uin);
         self.accounts_dir().join(format!("{safe}_threads.json"))
