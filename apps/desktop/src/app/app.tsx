@@ -203,7 +203,9 @@ export function App() {
       <ImageViewerModal
         viewer={imageViewer}
         downloadDir={downloadDir}
-        onDownload={(url, fileName, dir) => void downloadFile(url, fileName, dir)}
+        onDownload={(url, fileName, dir) =>
+          void downloadFile(url, fileName, dir).catch(() => undefined)
+        }
         onCopyImage={async (url) => {
           try {
             await copyImageToClipboard(url);
@@ -220,7 +222,9 @@ export function App() {
       <VideoViewerModal
         viewer={videoViewer}
         downloadDir={downloadDir}
-        onDownload={(url, fileName, dir) => void downloadFile(url, fileName, dir)}
+        onDownload={(url, fileName, dir) =>
+          void downloadFile(url, fileName, dir).catch(() => undefined)
+        }
         onOpenExternal={(url) => void openExternalUrl(url)}
         onClose={() => setVideoViewerState(null)}
       />

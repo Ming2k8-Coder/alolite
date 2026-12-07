@@ -228,7 +228,7 @@ export const ipc = {
       },
     }),
   forwardMessage: (targetId: string, targetIsGroup: boolean, msg: ChatMessage) =>
-    dispatch({
+    dispatchStrict({
       type: "ForwardMessage",
       payload: { target_id: targetId, target_is_group: targetIsGroup, msg },
     }),
@@ -238,12 +238,12 @@ export const ipc = {
       payload: { to_id: toId, is_group: isGroup, msg, reaction },
     }),
   deleteForMe: (toId: string, isGroup: boolean, msg: ChatMessage) =>
-    dispatch({
+    dispatchStrict({
       type: "DeleteForMe",
       payload: { to_id: toId, is_group: isGroup, msg },
     }),
   deleteMessage: (toId: string, isGroup: boolean, msg: ChatMessage, target: MessageDeleteTarget) =>
-    dispatch({
+    dispatchStrict({
       type: "DeleteMessage",
       payload: { to_id: toId, is_group: isGroup, msg, target },
     }),
@@ -297,7 +297,7 @@ export const ipc = {
       },
     }),
   sendBankCard: (threadId: string, isGroup: boolean, bankCard: BankCardPayload) =>
-    dispatch({
+    dispatchStrict({
       type: "SendBankCard",
       payload: {
         thread_id: threadId,
@@ -306,7 +306,7 @@ export const ipc = {
       },
     }),
   sendContactCard: (threadId: string, isGroup: boolean, contactCard: ContactCardPayload) =>
-    dispatch({
+    dispatchStrict({
       type: "SendContactCard",
       payload: {
         thread_id: threadId,
@@ -480,7 +480,7 @@ export const ipc = {
     dispatch({ type: "DismissRecommendation", payload: { user_id: userId } }),
   saveSettings: (settings: AppSettings) => call<AppSettings>("save_settings", { settings }),
   downloadFile: (url: string, fileName: string, downloadDir: string) =>
-    dispatch({
+    dispatchStrict({
       type: "DownloadFile",
       payload: { url, file_name: fileName, download_dir: downloadDir },
     }),
@@ -551,9 +551,9 @@ export const ipc = {
         peer_avatar: peerAvatar ?? null,
       },
     }),
-  answerCall: (accept: boolean) => dispatch({ type: "AnswerCall", payload: { accept } }),
-  endCall: () => dispatch({ type: "EndCall" }),
-  setCallMuted: (muted: boolean) => dispatch({ type: "SetCallMuted", payload: { muted } }),
+  answerCall: (accept: boolean) => dispatchStrict({ type: "AnswerCall", payload: { accept } }),
+  endCall: () => dispatchStrict({ type: "EndCall" }),
+  setCallMuted: (muted: boolean) => dispatchStrict({ type: "SetCallMuted", payload: { muted } }),
   setCallHeld: (held: boolean) => dispatch({ type: "SetCallHeld", payload: { held } }),
   listAudioDevices: () => call<AudioDeviceList>("list_audio_devices"),
   setCallDevices: (micId: string | null, speakerId: string | null) =>

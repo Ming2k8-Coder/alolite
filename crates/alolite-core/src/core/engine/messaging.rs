@@ -6,6 +6,7 @@ use anyhow::Result;
 use super::CoreEngine;
 use crate::clock::unix_now;
 use crate::core::events::CoreEvent;
+use crate::core::ipc::CoreErrorDto;
 use crate::protocol::messaging::attachments::send_attachment;
 use crate::protocol::messaging::gifs::{
     send_gif_bytes_chunked_with_meta, send_gif_with_client_id, MAX_EXTERNAL_GIF_BYTES,
@@ -250,14 +251,14 @@ impl CoreEngine {
         target_id: String,
         target_is_group: bool,
         msg: ChatMessage,
-    ) {
+    ) -> std::result::Result<(), CoreErrorDto> {
         let s = self.session_snapshot();
         let start_epoch = self.store.current_epoch();
         let client_id = next_client_message_id();
         let res =
             forward_message_with_client_id(&s, &target_id, target_is_group, &msg, client_id).await;
         if self.store.current_epoch() != start_epoch {
-            return;
+            return Err(CoreErrorDto::from_error("Phiên đăng nhập đã thay đổi."));
         }
         match res {
             Ok(receipt) if receipt.is_ok() => {
@@ -279,23 +280,28 @@ impl CoreEngine {
                     });
                 }
                 self.emit(CoreEvent::StatusUpdate("Đã chuyển tiếp tin nhắn".into()));
+                Ok(())
             }
             Ok(receipt) => {
                 let code = receipt.err_code().unwrap_or(0);
+                let user_msg = format!("Không thể chuyển tiếp tin nhắn (mã {code}).");
                 crate::logger::log_error("core::forward", &format!("server error {code}"));
                 self.emit(CoreEvent::SendFailed {
                     thread_id: target_id,
                     text: String::new(),
-                    error: format!("Không thể chuyển tiếp tin nhắn (mã {code})."),
+                    error: user_msg.clone(),
                 });
+                Err(CoreErrorDto::from_error(user_msg))
             }
             Err(e) => {
+                let user_msg = format_messaging_error("Không thể chuyển tiếp tin nhắn", &e);
                 crate::logger::log_error("core::forward", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: target_id,
                     text: String::new(),
-                    error: format_messaging_error("Không thể chuyển tiếp tin nhắn", &e),
+                    error: user_msg.clone(),
                 });
+                Err(CoreErrorDto::from_error(user_msg))
             }
         }
     }
@@ -477,9 +483,14 @@ impl CoreEngine {
         }
     }
 
-    pub async fn delete_for_me(&self, to_id: String, is_group: bool, msg: ChatMessage) {
+    pub async fn delete_for_me(
+        &self,
+        to_id: String,
+        is_group: bool,
+        msg: ChatMessage,
+    ) -> std::result::Result<(), CoreErrorDto> {
         self.delete_message(to_id, is_group, msg, MessageDeleteTarget::ForMe)
-            .await;
+            .await
     }
 
     pub async fn delete_message(
@@ -488,21 +499,19 @@ impl CoreEngine {
         is_group: bool,
         mut msg: ChatMessage,
         target: MessageDeleteTarget,
-    ) {
+    ) -> std::result::Result<(), CoreErrorDto> {
         let local_only =
             msg.id.is_empty() || msg.id.starts_with("out_") || msg.id.starts_with("local_");
         if target == MessageDeleteTarget::GroupAdmin {
             if !is_group {
-                self.emit(CoreEvent::StatusUpdate(
-                    "Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm".into(),
-                ));
-                return;
+                let user_msg = "Xóa tin nhắn với quyền quản trị chỉ áp dụng cho nhóm".to_string();
+                self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
+                return Err(CoreErrorDto::invalid_input(user_msg));
             }
             if local_only {
-                self.emit(CoreEvent::StatusUpdate(
-                    "Không thể xóa tin nhắn chưa gửi bằng quyền quản trị".into(),
-                ));
-                return;
+                let user_msg = "Không thể xóa tin nhắn chưa gửi bằng quyền quản trị".to_string();
+                self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
+                return Err(CoreErrorDto::invalid_input(user_msg));
             }
             let msg_ts = crate::clock::normalize_ts_ms(msg.ts);
             if msg_ts > 0
@@ -511,10 +520,9 @@ impl CoreEngine {
                     .saturating_sub(msg_ts)
                     > crate::protocol::messaging::Thread::GROUP_ADMIN_DELETE_WINDOW_MS
             {
-                self.emit(CoreEvent::StatusUpdate(
-                    "Không thể xóa tin nhắn cho mọi người sau 24 giờ".into(),
-                ));
-                return;
+                let user_msg = "Không thể xóa tin nhắn cho mọi người sau 24 giờ".to_string();
+                self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
+                return Err(CoreErrorDto::invalid_input(user_msg));
             }
         }
 
@@ -541,7 +549,7 @@ impl CoreEngine {
             delete_message(&s, &to_id, is_group, &msg, target).await
         };
         if self.store.current_epoch() != start_epoch {
-            return;
+            return Err(CoreErrorDto::from_error("Phiên đăng nhập đã thay đổi."));
         }
         match res {
             Ok(ack) if ack.is_ok() => {
@@ -552,13 +560,16 @@ impl CoreEngine {
                             msg_id: msg.id,
                             ts: msg.ts,
                         });
+                        Ok(())
                     }
-                    Err(super::store_handle::StoreError::StaleEpoch) => {}
+                    Err(super::store_handle::StoreError::StaleEpoch) => {
+                        Err(CoreErrorDto::from_error("Phiên đăng nhập đã thay đổi."))
+                    }
                     Err(e) => {
+                        let user_msg = format!("Xóa tin nhắn cục bộ thất bại: {e}");
                         crate::logger::log_error("core::delete", &e.to_string());
-                        self.emit(CoreEvent::StatusUpdate(format!(
-                            "Xóa tin nhắn cục bộ thất bại: {e}"
-                        )));
+                        self.emit(CoreEvent::StatusUpdate(user_msg.clone()));
+                        Err(CoreErrorDto::from_error(user_msg))
                     }
                 }
             }
@@ -574,16 +585,19 @@ impl CoreEngine {
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: String::new(),
-                    error: user_msg,
+                    error: user_msg.clone(),
                 });
+                Err(CoreErrorDto::from_error(user_msg))
             }
             Err(e) => {
+                let user_msg = format_messaging_error("Không thể xóa tin nhắn", &e);
                 crate::logger::log_error("core::delete", &e.to_string());
                 self.emit(CoreEvent::SendFailed {
                     thread_id: to_id,
                     text: String::new(),
-                    error: format_messaging_error("Không thể xóa tin nhắn", &e),
+                    error: user_msg.clone(),
                 });
+                Err(CoreErrorDto::from_error(user_msg))
             }
         }
     }

@@ -1,13 +1,13 @@
 import { buildPollTimelineProjection, extractPollIdFromMessage } from "@/shared/domain/polls";
 import { shouldRefreshPeerPresence } from "@/shared/domain/presence";
 import { isOaMessage, isRecalledMessage, resolveMessageDomKey } from "@/shared/domain/messages";
-import { ArrowUp, CheckSquare, Download, Forward, Trash2, X } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import { isCloudThread } from "@/shared/domain/threads";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Thread } from "@/shared/types/ipc.generated";
 import { cn } from "cn";
 import { dayKey, matchesVnQuery } from "@/shared/utils/text";
-import { checkFriendStatus, deleteForMe, downloadFile, loadGroupHistory } from "@/shared/commands";
+import { checkFriendStatus, loadGroupHistory } from "@/shared/commands";
 import { Button } from "@/shared/ui/button";
 import { ChatMessageList } from "@/shared/ui/chat";
 import { ReactionBadge } from "./message-reactions";
@@ -25,7 +25,12 @@ import { DateDivider } from "./date-divider";
 import { ChatHistoryBanners } from "./chat-history-banners";
 import { collectThreadMentionNames } from "@/features/chat/utils/mentions";
 import { buildChatTimelineEntries } from "@/features/chat/utils/photo-albums";
-import { orderSelectedMessages, summarizeSelection } from "@/features/chat/utils/multi-select";
+import {
+  isSelectableMessage,
+  orderSelectedMessages,
+  summarizeSelection,
+} from "@/features/chat/utils/multi-select";
+import { MultiSelectBar } from "./multi-select-bar";
 import { MessageBubble } from "./message-bubble";
 import { useChatScroll } from "./use-chat-scroll";
 import { useReactionJump } from "./use-reaction-jump";
@@ -46,14 +51,11 @@ export function ChatArea() {
   const toggleInfoDrawer = useChatStore((s) => s.toggleInfoDrawer);
   const selectionMode = useChatStore((s) => s.selectionMode);
   const selectedMsgKeys = useChatStore((s) => s.selectedMsgKeys);
-  const selectAllMsgKeys = useChatStore((s) => s.selectAllMsgKeys);
   const clearSelectionMode = useChatStore((s) => s.clearSelectionMode);
-  const setForwardBatch = useChatStore((s) => s.setForwardBatch);
   const inChatSearchOpen = useUIStore((s) => s.inChatSearchOpen);
   const inChatSearchQuery = useUIStore((s) => s.inChatSearchQuery);
   const setInChatSearchQuery = useUIStore((s) => s.setInChatSearchQuery);
   const setInChatSearchOpen = useUIStore((s) => s.setInChatSearchOpen);
-  const showToast = useUIStore((s) => s.showToast);
   const friendStatusByUid = useContactsStore((s) => s.friendStatusByUid);
   const hydratedThreadIdsRef = useRef<Set<string>>(new Set());
   const lastPresenceCheckAtRef = useRef<Map<string, number>>(new Map());
@@ -71,7 +73,6 @@ export function ChatArea() {
   const preserveRecalledMessages = useSettingsStore(
     (s) => s.settings?.preserve_recalled_messages ?? true,
   );
-  const downloadDir = useSettingsStore((s) => s.settings?.download_dir ?? "");
   const mentionNames = useMemo(
     () => (thread ? collectThreadMentionNames(thread, currentUserName) : EMPTY_MENTION_NAMES),
     [thread, currentUserName],
@@ -158,9 +159,12 @@ export function ChatArea() {
   useEffect(() => {
     if (!selectionMode) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        clearSelectionMode();
-      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const chatState = useChatStore.getState();
+      if (chatState.forwardBatch.length > 0 || chatState.forwardMsg !== null) return;
+      if (useUIStore.getState().inChatSearchOpen) return;
+      if (document.querySelector('[role="dialog"], [data-slot="dialog-content"]')) return;
+      clearSelectionMode();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -185,12 +189,16 @@ export function ChatArea() {
       const m = visibleMessages[i];
       if (!m) continue;
       const key = resolveMessageDomKey(m, i);
-      if (!hiddenPollActivityKeys.has(key)) {
+      if (hiddenPollActivityKeys.has(key)) continue;
+      const msgPollId = extractPollIdFromMessage(m);
+      const primaryKey = msgPollId !== null ? primaryPollKeys.get(msgPollId) : undefined;
+      const isPollActivityOnly = Boolean(primaryKey && primaryKey !== key);
+      if (isSelectableMessage(m, { isPollActivityOnly, preserveRecalledMessages })) {
         keys.push(key);
       }
     }
     return keys;
-  }, [visibleMessages, hiddenPollActivityKeys]);
+  }, [visibleMessages, hiddenPollActivityKeys, primaryPollKeys, preserveRecalledMessages]);
 
   const selectedSet = useMemo(() => new Set(selectedMsgKeys), [selectedMsgKeys]);
 
@@ -367,112 +375,12 @@ export function ChatArea() {
       </ChatMessageList>
 
       {selectionMode && selectionSummary ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-foreground">
-              Đã chọn {selectionSummary.total} tin
-            </span>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                if (selectableKeys.length > 0 && selectableKeys.every((k) => selectedSet.has(k))) {
-                  selectAllMsgKeys([]);
-                } else {
-                  selectAllMsgKeys(selectableKeys);
-                }
-              }}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
-              {selectableKeys.length > 0 && selectableKeys.every((k) => selectedSet.has(k))
-                ? "Bỏ chọn tất cả"
-                : "Chọn tất cả"}
-            </Button>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={selectionSummary.forwardable.length === 0}
-              onClick={() => setForwardBatch(selectionSummary.forwardable)}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <Forward className="h-3.5 w-3.5" aria-hidden="true" />
-              Chuyển tiếp
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={selectionSummary.downloadable.length === 0}
-              onClick={() => {
-                const items = selectionSummary.downloadable;
-                clearSelectionMode();
-                void (async () => {
-                  let failed = 0;
-                  for (const item of items) {
-                    try {
-                      await downloadFile(item.url, item.fileName, downloadDir);
-                    } catch {
-                      failed += 1;
-                    }
-                  }
-                  if (failed > 0) {
-                    showToast(`Không thể tải ${failed}/${items.length} tệp`, "error");
-                  } else {
-                    showToast(`Đã tải ${items.length} tệp`);
-                  }
-                })();
-              }}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              Tải xuống
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              disabled={selectionSummary.deletable.length === 0}
-              onClick={() => {
-                const items = selectionSummary.deletable;
-                clearSelectionMode();
-                void (async () => {
-                  let failed = 0;
-                  for (const item of items) {
-                    try {
-                      await deleteForMe(thread.id, thread.is_group, item);
-                    } catch {
-                      failed += 1;
-                    }
-                  }
-                  if (failed > 0) {
-                    showToast(`Không thể xóa ${failed}/${items.length} tin nhắn`, "error");
-                  } else {
-                    showToast(`Đã xóa ${items.length} tin nhắn`);
-                  }
-                })();
-              }}
-              className="h-8 gap-1.5 text-xs"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Xóa phía tôi
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={clearSelectionMode}
-              className="h-8 gap-1 text-xs"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              Hủy
-            </Button>
-          </div>
-        </div>
+        <MultiSelectBar
+          thread={thread}
+          selectableKeys={selectableKeys}
+          selectedSet={selectedSet}
+          selectionSummary={selectionSummary}
+        />
       ) : (
         <Composer key={thread.id} thread={thread} />
       )}

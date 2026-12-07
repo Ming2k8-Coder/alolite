@@ -13,6 +13,10 @@ const STRICT_DISPATCH_METHODS = [
   "lookupPhone",
   "setContactAlias",
   "saveAutoreplyRules",
+  "forwardMessage",
+  "deleteForMe",
+  "deleteMessage",
+  "downloadFile",
   "startCall",
   "startCallMicTest",
   "stopCallMicTest",
@@ -180,10 +184,15 @@ export function extractNonStrictIpcMethods(ipcSource: string): Set<string> {
   return methods;
 }
 
-function findMatchingParen(source: string, openParenIdx: number): number {
+function findMatchingDelimiter(
+  source: string,
+  openIdx: number,
+  openCh: string,
+  closeCh: string,
+): number {
   let depth = 0;
   let quote: string | null = null;
-  for (let i = openParenIdx; i < source.length; i += 1) {
+  for (let i = openIdx; i < source.length; i += 1) {
     const ch = source[i];
     if (quote) {
       if (ch === "\\") {
@@ -209,9 +218,9 @@ function findMatchingParen(source: string, openParenIdx: number): number {
       i = close + 1;
       continue;
     }
-    if (ch === "(") {
+    if (ch === openCh) {
       depth += 1;
-    } else if (ch === ")") {
+    } else if (ch === closeCh) {
       depth -= 1;
       if (depth === 0) {
         return i;
@@ -219,6 +228,14 @@ function findMatchingParen(source: string, openParenIdx: number): number {
     }
   }
   return -1;
+}
+
+function findMatchingBrace(source: string, openBraceIdx: number): number {
+  return findMatchingDelimiter(source, openBraceIdx, "{", "}");
+}
+
+function findMatchingParen(source: string, openParenIdx: number): number {
+  return findMatchingDelimiter(source, openParenIdx, "(", ")");
 }
 
 export function evaluateNoDeadIpcCatch(
@@ -272,6 +289,41 @@ export function evaluateNoDeadIpcCatch(
         break;
       }
       cursor = nextClose;
+    }
+  }
+
+  const stripped = stripCommentsPreservingLines(source);
+  const tryRe = /\btry\s*\{/g;
+  for (const tm of stripped.matchAll(tryRe)) {
+    const tryStart = tm.index;
+    if (tryStart === undefined) continue;
+    const openBraceIdx = tryStart + tm[0].length - 1;
+    const closeBraceIdx = findMatchingBrace(stripped, openBraceIdx);
+    if (closeBraceIdx === -1) continue;
+    const afterTry = stripped.slice(closeBraceIdx + 1);
+    if (!/^\s*catch\b/.test(afterTry)) continue;
+    const tryBody = stripped.slice(openBraceIdx + 1, closeBraceIdx);
+    const awaitCallRe = /\bawait\s+(?:[a-zA-Z0-9_$]+\.)*([a-zA-Z0-9_]+)\s*\(/g;
+    const awaitedNames: Array<{ name: string; offset: number }> = [];
+    for (const am of tryBody.matchAll(awaitCallRe)) {
+      const awaitedName = am[1];
+      if (awaitedName && am.index !== undefined) {
+        awaitedNames.push({ name: awaitedName, offset: am.index });
+      }
+    }
+    if (
+      awaitedNames.length > 0 &&
+      awaitedNames.every((entry) => nonStrictMethods.has(entry.name))
+    ) {
+      const first = awaitedNames[0];
+      if (first) {
+        const lineNum = stripped.slice(0, openBraceIdx + 1 + first.offset).split("\n").length;
+        violations.push({
+          rule: "no-dead-ipc-catch",
+          location: `${filePath}:${lineNum}`,
+          message: `\`try/catch\` around non-strict IPC wrapper \`${first.name}\` is dead because \`dispatch(\` swallows errors; route \`${first.name}\` through \`dispatchStrict(\` in \`ipc.ts\``,
+        });
+      }
     }
   }
 

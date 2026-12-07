@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use super::CoreEngine;
 use crate::core::events::CoreEvent;
+use crate::core::ipc::CoreErrorDto;
 use crate::protocol::messaging::attachments::jxl_to_jpg_url;
 use crate::protocol::messaging::gifs::{
     fetch_gif_categories, fetch_gifs_by_category, fetch_trending_gifs, search_gifs,
@@ -870,17 +871,23 @@ impl CoreEngine {
         }
     }
 
-    pub async fn download_file(&self, url: String, file_name: String, download_dir: String) {
+    pub async fn download_file(
+        &self,
+        url: String,
+        file_name: String,
+        download_dir: String,
+    ) -> std::result::Result<(), CoreErrorDto> {
         let Ok(_permit) = self.media_pipeline.acquire_permit().await else {
-            self.emit(CoreEvent::FileDownloaded(Err(
-                "Tác vụ tải tệp đã bị hủy".to_string()
-            )));
-            return;
+            let err = "Tác vụ tải tệp đã bị hủy".to_string();
+            self.emit(CoreEvent::FileDownloaded(Err(err.clone())));
+            return Err(CoreErrorDto::from_error(err));
         };
         let client = self.lock_session().http.clone();
         let res =
             download_attachment_with_original_name(&client, &url, &file_name, &download_dir).await;
+        let out = res.as_ref().map(|_| ()).map_err(CoreErrorDto::from_error);
         self.emit(CoreEvent::FileDownloaded(res));
+        out
     }
 }
 

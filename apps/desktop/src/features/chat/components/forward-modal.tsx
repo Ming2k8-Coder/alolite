@@ -9,7 +9,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/shared/ui/di
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { matchesVnQuery } from "@/shared/utils/text";
-import { useChatStore, useUIStore } from "@/stores";
+import { useAuthStore, useChatStore, useUIStore } from "@/stores";
+import { runSequentialBatch } from "../utils/multi-select";
 
 export function ForwardModal() {
   const forwardMsg = useChatStore((s) => s.forwardMsg);
@@ -46,7 +47,7 @@ function ForwardModalBody({ items, isBatch }: { items: ChatMessage[]; isBatch: b
       <DialogContent className="max-w-md overflow-hidden">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            <Forward className="h-4.5 w-4.5 text-primary" />{" "}
+            <Forward className="h-4.5 w-4.5 text-primary" aria-hidden="true" />{" "}
             {items.length > 1 ? `Chuyển tiếp ${items.length} tin nhắn` : "Chuyển tiếp tin nhắn"}
           </DialogTitle>
         </DialogHeader>
@@ -57,7 +58,10 @@ function ForwardModalBody({ items, isBatch }: { items: ChatMessage[]; isBatch: b
           </div>
 
           <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" />
+            <Search
+              className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               aria-label="Tìm hội thoại để chuyển tiếp"
               value={filter}
@@ -81,22 +85,20 @@ function ForwardModalBody({ items, isBatch }: { items: ChatMessage[]; isBatch: b
                   type="button"
                   variant="ghost"
                   onClick={() => {
-                    void (async () => {
-                      let failed = 0;
-                      for (const item of items) {
-                        try {
-                          await forwardMessage(t.id, t.is_group, item);
-                        } catch {
-                          failed += 1;
-                        }
-                      }
+                    void runSequentialBatch(
+                      items,
+                      (item) => forwardMessage(t.id, t.is_group, item),
+                      { getSessionKey: () => useAuthStore.getState().uin },
+                    ).then(({ failed, aborted, lastError }) => {
+                      if (aborted) return;
                       if (failed > 0) {
+                        const detail = lastError ? `: ${lastError}` : "";
                         showToast(
-                          `Không thể chuyển tiếp ${failed}/${items.length} tin nhắn`,
+                          `Không thể chuyển tiếp ${failed}/${items.length} tin nhắn${detail}`,
                           "error",
                         );
                       }
-                    })();
+                    });
                     closeModal();
                     if (isBatch) {
                       clearSelectionMode();

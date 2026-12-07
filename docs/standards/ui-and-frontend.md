@@ -22,11 +22,14 @@ These standards govern `apps/desktop`, which runs Tauri v2, React 19, TypeScript
 - **Strict IPC boundary under INV-3.** `apps/desktop` never performs direct HTTP requests, SQLite queries, file decryption, or blocking I/O. Invoke Tauri commands and consume typed `CoreEventDto` payloads from `apps/desktop/src/shared/types/ipc.generated.ts`.
 - **Zustand domain stores and selectors.** Keep domain state in dedicated Zustand stores under `apps/desktop/src/stores/` with Immer updates where appropriate (`ADR-0006`). Components must subscribe via fine-grained atomic selectors (`useThreadsStore((s) => s.activeThreadId)`) and never destructure whole stores at high-frequency render boundaries such as the chat list or message stream.
 - **Virtualization.** Long message histories and thread lists use `@tanstack/react-virtual` so scrolling stays constant-time.
+- **Strict IPC and session guards in batch loops.** Any IPC command whose caller relies on `try/catch` or `.catch()` for rollback or partial-failure reporting must route through `dispatchStrict()` in `apps/desktop/src/shared/api/ipc.ts` and return `Result<(), CoreErrorDto>` from `CoreEngine::dispatch_command`. Sequential async batch loops (forward, delete, download) must capture the active account `uin` before starting and abort immediately if `useAuthStore.getState().uin` changes mid-batch.
+- **Store lifecycle parity for selection and modal state.** Any transient message-selection or batch-modal state in `useChatStore` must reset on thread switch, session reset, bootstrap hydration, active thread removal, and local wipe, and must prune deleted or recalled items in place. Grouped timeline rows (such as photo albums) must toggle and reflect all underlying message keys atomically.
 
 ## UI-4: error recovery and accessibility
 
 - **Sanitized error messages.** Show safe Vietnamese user-facing error messages. Never dump raw cookies, `zpw_sek`, tokens, stack traces, or internal session fragments into the DOM.
 - **Language and accessibility.** All user-facing copy is Vietnamese, while code, symbols, and comments are English (`docs/standards/code-comment-taxonomy.md`). Mark decorative icons `aria-hidden="true"`, provide `aria-label` on icon-only controls, preserve keyboard navigation and `focus-visible` rings, and verify Base UI portals and dialogs in live `webkit2gtk-4.1`.
+- **Overlay `Escape` hygiene and `inert` selection wrappers.** Window-level `Escape` listeners must check `e.defaultPrevented` and yield whenever a dialog, modal, or in-chat search bar is open. Selection rows (`role="checkbox"`) wrapping interactive message bubbles must apply `inert` (not only `pointer-events-none`) to the inner bubble container so nested buttons cannot capture keyboard focus.
 
 ## UI-5: verification and tests
 
