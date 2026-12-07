@@ -99,6 +99,7 @@ export interface ChatStoreState {
   setForwardBatch: (msgs: ChatMessage[]) => void;
   enterSelectionMode: (initialMsgKey?: string) => void;
   toggleMsgSelection: (msgKey: string) => void;
+  toggleMsgKeys: (msgKeys: string[]) => void;
   selectAllMsgKeys: (msgKeys: string[]) => void;
   clearSelectionMode: () => void;
   toggleFilterStarredOnly: () => void;
@@ -209,6 +210,10 @@ export const useChatStore = create<ChatStoreState>()(
         threadsById: buildThreadsIndex(nextThreads),
         selectedThreadId: null,
         replyingTo: null,
+        forwardMsg: null,
+        forwardBatch: [],
+        selectionMode: false,
+        selectedMsgKeys: [],
         quoteHighlightId: null,
         infoDrawerOpen: payload.infoDrawerOpen,
         pinnedPacks: payload.pinnedPacks,
@@ -321,11 +326,17 @@ export const useChatStore = create<ChatStoreState>()(
     setForwardMsg: (msg) =>
       set((state) => {
         state.forwardMsg = msg;
+        if (msg) {
+          state.forwardBatch = [];
+        }
       }),
 
     setForwardBatch: (msgs) =>
       set((state) => {
         state.forwardBatch = msgs;
+        if (msgs.length > 0) {
+          state.forwardMsg = null;
+        }
       }),
 
     enterSelectionMode: (initialMsgKey) =>
@@ -341,6 +352,24 @@ export const useChatStore = create<ChatStoreState>()(
           state.selectedMsgKeys.splice(idx, 1);
         } else {
           state.selectedMsgKeys.push(msgKey);
+        }
+      }),
+
+    toggleMsgKeys: (msgKeys) =>
+      set((state) => {
+        if (msgKeys.length === 0) return;
+        const selectedSet = new Set(state.selectedMsgKeys);
+        const allSelected = msgKeys.every((key) => selectedSet.has(key));
+        if (allSelected) {
+          const removeSet = new Set(msgKeys);
+          state.selectedMsgKeys = state.selectedMsgKeys.filter((key) => !removeSet.has(key));
+        } else {
+          for (const key of msgKeys) {
+            if (!selectedSet.has(key)) {
+              state.selectedMsgKeys.push(key);
+              selectedSet.add(key);
+            }
+          }
         }
       }),
 
@@ -537,10 +566,19 @@ export const useChatStore = create<ChatStoreState>()(
           ? state.selectedThreadId
           : null;
 
+      const activeThreadLost = nextSelectedThreadId !== state.selectedThreadId;
       set({
         threads: nextThreads,
         threadsById: nextById,
         selectedThreadId: nextSelectedThreadId,
+        ...(activeThreadLost
+          ? {
+              selectionMode: false,
+              selectedMsgKeys: [],
+              forwardBatch: [],
+              forwardMsg: null,
+            }
+          : {}),
       });
     },
 
@@ -592,6 +630,9 @@ export const useChatStore = create<ChatStoreState>()(
           state.infoDrawerOpen = false;
           state.replyingTo = null;
           state.forwardMsg = null;
+          state.forwardBatch = [];
+          state.selectionMode = false;
+          state.selectedMsgKeys = [];
         }
       });
     },
@@ -602,6 +643,14 @@ export const useChatStore = create<ChatStoreState>()(
         if (idx === -1) return;
         const existing = state.threads[idx];
         if (!existing) return;
+        const removedKeys = new Set<string>();
+        for (const m of existing.messages) {
+          const matches = (msgId && m.id === msgId) || (!msgId && m.ts === ts);
+          if (!matches) continue;
+          if (m.id) removedKeys.add(m.id);
+          if (m.client_message_id) removedKeys.add(m.client_message_id);
+        }
+        if (msgId) removedKeys.add(msgId);
         state.threads[idx] = deleteMessageFromThread(
           existing,
           msgId,
@@ -614,6 +663,14 @@ export const useChatStore = create<ChatStoreState>()(
           if (state.quoteHighlightId === msgId) state.quoteHighlightId = null;
         } else if (state.replyingTo?.ts === ts) {
           state.replyingTo = null;
+        }
+        if (state.forwardBatch.length > 0) {
+          state.forwardBatch = state.forwardBatch.filter(
+            (m) => !((msgId && m.id === msgId) || (!msgId && m.ts === ts)),
+          );
+        }
+        if (removedKeys.size > 0 && state.selectedMsgKeys.length > 0) {
+          state.selectedMsgKeys = state.selectedMsgKeys.filter((k) => !removedKeys.has(k));
         }
         const draft = state.draftsByThread[threadId];
         if (
@@ -672,6 +729,25 @@ export const useChatStore = create<ChatStoreState>()(
           if (state.selectedThreadId === threadId && matchesTarget(state.replyingTo)) {
             state.replyingTo = null;
           }
+          if (matchesTarget(state.forwardMsg)) {
+            state.forwardMsg = null;
+          }
+          if (state.forwardBatch.length > 0) {
+            state.forwardBatch = state.forwardBatch.filter((m) => !matchesTarget(m));
+          }
+          if (!preserveRecalled && state.selectedMsgKeys.length > 0) {
+            const recalledKeys = new Set<string>();
+            for (const m of thread.messages) {
+              if (matchesTarget(m)) {
+                if (m.id) recalledKeys.add(m.id);
+                if (m.client_message_id) recalledKeys.add(m.client_message_id);
+              }
+            }
+            if (msgId) recalledKeys.add(msgId);
+            if (recalledKeys.size > 0) {
+              state.selectedMsgKeys = state.selectedMsgKeys.filter((k) => !recalledKeys.has(k));
+            }
+          }
           const draft = state.draftsByThread[threadId];
           if (draft && (matchesTarget(draft.replyTo) || (msgId && draft.replyToId === msgId))) {
             const updated = normalizeThreadDraft(
@@ -703,6 +779,10 @@ export const useChatStore = create<ChatStoreState>()(
         for (const t of state.threads) {
           t.messages = [];
         }
+        state.selectionMode = false;
+        state.selectedMsgKeys = [];
+        state.forwardBatch = [];
+        state.forwardMsg = null;
         syncThreadsIndex(state);
       }),
 

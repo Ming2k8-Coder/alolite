@@ -1,3 +1,4 @@
+import { formatIpcError } from "@/shared/commands";
 import {
   classifyMessageBubble,
   isOaMessage,
@@ -7,8 +8,32 @@ import {
 } from "@/shared/domain/messages";
 import type { ChatMessage } from "@/shared/types/ipc.generated";
 
+const NON_SELECTABLE_MESSAGE_KINDS = new Set(["system", "action", "info_chat", "delete"]);
+const PLACEHOLDER_MEDIA_TITLE_RE = /^\[[^\]]+\]$/;
+
+export interface SelectableMessageOptions {
+  isPollActivityOnly?: boolean;
+  preserveRecalledMessages?: boolean;
+}
+
+export function isSelectableMessage(
+  msg: ChatMessage,
+  options: SelectableMessageOptions = {},
+): boolean {
+  if (options.isPollActivityOnly) return false;
+  if (msg.kind && NON_SELECTABLE_MESSAGE_KINDS.has(msg.kind)) return false;
+  const bubble = classifyMessageBubble(msg, {
+    preserveRecalledMessages: options.preserveRecalledMessages ?? true,
+  });
+  return bubble.kind !== "recalled";
+}
+
 export function isForwardableMessage(msg: ChatMessage): boolean {
-  return !isRecalledMessage(msg) && !isOaMessage(msg) && msg.kind !== "call";
+  if (isRecalledMessage(msg) || isOaMessage(msg)) return false;
+  if (msg.kind && NON_SELECTABLE_MESSAGE_KINDS.has(msg.kind)) return false;
+  if (msg.kind === "call") return false;
+  const bubble = classifyMessageBubble(msg);
+  return bubble.kind !== "call" && bubble.kind !== "recalled";
 }
 
 export function resolveDownloadableMedia(
@@ -20,7 +45,9 @@ export function resolveDownloadableMedia(
     const { fullUrl } = resolvePhotoMediaUrls(msg);
     const url = fullUrl.trim();
     if (!url) return null;
-    const fileName = msg.link_title?.trim() || `alolite_${msg.ts}.jpg`;
+    const rawTitle = msg.link_title?.trim() ?? "";
+    const fileName =
+      rawTitle && !PLACEHOLDER_MEDIA_TITLE_RE.test(rawTitle) ? rawTitle : `alolite_${msg.ts}.jpg`;
     return { url, fileName };
   }
   if (bubble.kind === "video") {
@@ -69,7 +96,9 @@ export function summarizeSelection(selected: readonly ChatMessage[]): SelectionS
   const deletable: ChatMessage[] = [];
 
   for (const msg of selected) {
-    deletable.push(msg);
+    if (!(msg.kind && NON_SELECTABLE_MESSAGE_KINDS.has(msg.kind))) {
+      deletable.push(msg);
+    }
     if (isForwardableMessage(msg)) {
       forwardable.push(msg);
     }
@@ -85,4 +114,37 @@ export function summarizeSelection(selected: readonly ChatMessage[]): SelectionS
     downloadable,
     deletable,
   };
+}
+
+export interface SequentialBatchResult {
+  succeeded: number;
+  failed: number;
+  aborted: boolean;
+  lastError: string | null;
+}
+
+export async function runSequentialBatch<T>(
+  items: readonly T[],
+  execute: (item: T) => Promise<void>,
+  options: { getSessionKey?: () => string | null } = {},
+): Promise<SequentialBatchResult> {
+  const startSessionKey = options.getSessionKey?.();
+  let succeeded = 0;
+  let failed = 0;
+  let lastError: string | null = null;
+
+  for (const item of items) {
+    if (options.getSessionKey && options.getSessionKey() !== startSessionKey) {
+      return { succeeded, failed, aborted: true, lastError };
+    }
+    try {
+      await execute(item);
+      succeeded += 1;
+    } catch (err) {
+      failed += 1;
+      lastError = formatIpcError(err) || lastError;
+    }
+  }
+
+  return { succeeded, failed, aborted: false, lastError };
 }

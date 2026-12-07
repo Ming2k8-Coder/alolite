@@ -345,7 +345,7 @@ export function VideoMessageMedia({
             "flex h-auto w-fit items-center gap-1 p-0 text-xs text-muted-foreground hover:bg-transparent hover:text-foreground",
             flush && "px-3 pt-1.5 pb-0.5",
           )}
-          onClick={() => void downloadFile(videoUrl, fileName, downloadDir)}
+          onClick={() => void downloadFile(videoUrl, fileName, downloadDir).catch(() => undefined)}
         >
           <Download className="h-3.5 w-3.5" />
           Tải xuống
@@ -398,7 +398,9 @@ export function FileMessageMedia({
         title="Tải xuống"
         className={cn("h-7 w-7 shrink-0", !flush && "text-foreground")}
         onClick={() =>
-          void downloadFile(msg.link_url!, msg.link_title ?? "attachment", downloadDir)
+          void downloadFile(msg.link_url!, msg.link_title ?? "attachment", downloadDir).catch(
+            () => undefined,
+          )
         }
       >
         <Download className="h-4 w-4" />

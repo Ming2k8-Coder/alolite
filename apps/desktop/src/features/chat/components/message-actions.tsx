@@ -1,3 +1,4 @@
+import { isSelectableMessage } from "@/features/chat/utils/multi-select";
 import { isOaMessage } from "@/shared/domain/messages";
 import { useState } from "react";
 import {
@@ -204,9 +205,11 @@ export function MessageContextMenu({
           <Copy className="h-4 w-4" aria-hidden="true" /> Sao chép
         </ContextMenuItem>
       ) : null}
-      <ContextMenuItem onClick={() => enterSelectionMode(msgKey)}>
-        <CheckSquare className="h-4 w-4" aria-hidden="true" /> Chọn nhiều tin
-      </ContextMenuItem>
+      {isSelectableMessage(msg, { preserveRecalledMessages }) ? (
+        <ContextMenuItem onClick={() => enterSelectionMode(msgKey)}>
+          <CheckSquare className="h-4 w-4" aria-hidden="true" /> Chọn nhiều tin
+        </ContextMenuItem>
+      ) : null}
       <ContextMenuItem onClick={() => toggleLocalStar(thread.id, msg.id)}>
         <Star className={cn("h-4 w-4", msg.is_starred && "text-warning")} aria-hidden="true" />
         {msg.is_starred ? "Bỏ gắn sao" : "Gắn sao"}
@@ -221,7 +224,9 @@ export function MessageContextMenu({
         <ContextMenuItem
           variant="destructive"
           onClick={() => {
-            void deleteMessage(thread.id, thread.is_group, msg, "GroupAdmin");
+            void deleteMessage(thread.id, thread.is_group, msg, "GroupAdmin").catch(
+              () => undefined,
+            );
           }}
         >
           <ShieldAlert className="h-4 w-4" aria-hidden="true" /> Xóa với quyền quản trị
@@ -230,7 +235,7 @@ export function MessageContextMenu({
       <ContextMenuItem
         variant="destructive"
         onClick={() => {
-          void deleteForMe(thread.id, thread.is_group, msg);
+          void deleteForMe(thread.id, thread.is_group, msg).catch(() => undefined);
         }}
       >
         <Trash2 className="h-4 w-4" aria-hidden="true" /> Xóa chỉ ở phía tôi

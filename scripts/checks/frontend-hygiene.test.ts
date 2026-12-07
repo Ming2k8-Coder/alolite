@@ -52,6 +52,10 @@ describe("frontend hygiene guardrails", () => {
       lookupPhone: () => dispatchToast({ type: "LookupPhone" }),
       setContactAlias: () => dispatchStrict({ type: "SetContactAlias" }),
       saveAutoreplyRules: () => dispatchStrict({ type: "SaveAutoreplyRules" }),
+      forwardMessage: () => dispatchStrict({ type: "ForwardMessage" }),
+      deleteForMe: () => dispatchStrict({ type: "DeleteForMe" }),
+      deleteMessage: () => dispatchStrict({ type: "DeleteMessage" }),
+      downloadFile: () => dispatchStrict({ type: "DownloadFile" }),
       startCall: () => dispatchStrict({ type: "StartCall" }),
       startCallMicTest: () => dispatchStrict({ type: "StartCallMicTest" }),
       stopCallMicTest: () => dispatchStrict({ type: "StopCallMicTest" }),
@@ -91,6 +95,34 @@ describe("frontend hygiene guardrails", () => {
     expect(hits[0]?.rule).toBe("no-dead-ipc-catch");
     expect(hits[0]?.message).toContain("sendMessage");
     expect(hits[1]?.message).toContain("logout");
+  });
+
+  it("forbids try/catch blocks whose only awaited calls are non-strict IPC wrappers", () => {
+    const ipcSource = `
+      export const ipc = {
+        sendMessage: (id: string, text: string) => dispatch({ type: "SendMessage" }),
+        deleteForMe: (id: string) => dispatchStrict({ type: "DeleteForMe" }),
+      };
+    `;
+    const nonStrict = extractNonStrictIpcMethods(ipcSource);
+    const callerCode = `
+      async function run() {
+        try {
+          await sendMessage("1", "hi");
+        } catch {
+          failed += 1;
+        }
+        try {
+          await deleteForMe("1");
+        } catch {
+          failed += 1;
+        }
+      }
+    `;
+    const hits = evaluateNoDeadIpcCatch("batch.tsx", callerCode, nonStrict);
+    expect(hits.length).toBe(1);
+    expect(hits[0]?.rule).toBe("no-dead-ipc-catch");
+    expect(hits[0]?.message).toContain("sendMessage");
   });
 
   it("verifies DeepLinkAction variants and fields match between deep_link.rs and ipc.ts", () => {

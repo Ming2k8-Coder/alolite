@@ -100,7 +100,8 @@ impl CoreEngine {
                 msg,
             } => {
                 self.require_authenticated().await?;
-                self.forward_message(target_id, target_is_group, msg).await;
+                self.forward_message(target_id, target_is_group, msg)
+                    .await?;
             }
             CoreCommand::ReactMessage {
                 to_id,
@@ -117,7 +118,7 @@ impl CoreEngine {
                 msg,
             } => {
                 self.require_authenticated().await?;
-                self.delete_for_me(to_id, is_group, msg).await;
+                self.delete_for_me(to_id, is_group, msg).await?;
             }
             CoreCommand::RecallMessage {
                 to_id,
@@ -388,7 +389,7 @@ impl CoreEngine {
                 file_name,
                 download_dir,
             } => {
-                self.download_file(url, file_name, download_dir).await;
+                self.download_file(url, file_name, download_dir).await?;
             }
             CoreCommand::CheckForUpdates { silent } => self.check_for_updates(silent).await,
             CoreCommand::DownloadAndApplyUpdate {
@@ -526,7 +527,7 @@ impl CoreEngine {
                 target,
             } => {
                 self.require_authenticated().await?;
-                self.delete_message(to_id, is_group, msg, target).await;
+                self.delete_message(to_id, is_group, msg, target).await?;
             }
             CoreCommand::CreatePoll { request } => {
                 self.require_authenticated().await?;
