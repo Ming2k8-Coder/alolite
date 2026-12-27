@@ -8,5 +8,9 @@ description = "AloLite Native GPU Desktop Client (GPUI Experiment)"
 [dependencies]
 alolite-core = { path = "../alolite-core" }
 anyhow = "1.0"
-gpui = "0.2.2"
+gpui = "0.3"
+gpui_platform = "0.3"
 unicode-segmentation = "1.12"
+
+[lints]
+workspace = true

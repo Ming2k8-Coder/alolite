@@ -1,9 +1,9 @@
 mod input;
 
 use gpui::{
-    actions, div, prelude::*, px, rgb, size, App, Application, Bounds, Context, Entity,
-    FocusHandle, Focusable, FontWeight, KeyBinding, Keystroke, MouseButton, MouseUpEvent, Window,
-    WindowBounds, WindowOptions,
+    actions, div, prelude::*, px, rgb, size, App, Bounds, Context, Entity, FocusHandle, Focusable,
+    FontWeight, KeyBinding, Keystroke, MouseButton, MouseUpEvent, Window, WindowBounds,
+    WindowOptions,
 };
 use input::{bind_default_input_keys, TextInput};
 
@@ -192,7 +192,7 @@ impl Render for Gate1Window {
                             .text_color(rgb(0x38bdf8))
                             .child(format!(
                                 "▸ {} {}",
-                                ks.unparse(),
+                                ks.unparse(gpui::OperatingSystem::Linux),
                                 if let Some(key_char) = ks.key_char.as_ref() {
                                     format!("char={:?}", key_char)
                                 } else {
@@ -205,7 +205,7 @@ impl Render for Gate1Window {
 }
 
 fn main() {
-    Application::new().run(|cx: &mut App| {
+    gpui_platform::application().run(|cx: &mut App| {
         bind_default_input_keys(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([
@@ -215,44 +215,50 @@ fn main() {
 
         let bounds = Bounds::centered(None, size(px(760.0), px(560.0)), cx);
 
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("AloLite · GPUI Spike (Gate 1 IME)".into()),
-                        appears_transparent: false,
-                        traffic_light_position: None,
-                    }),
-                    ..Default::default()
-                },
-                |_, cx| {
-                    let text_input = cx.new(|cx| {
-                        TextInput::new(cx, "Nhấp vào đây và gõ thử câu tiếng Việt bên trên...")
-                    });
-                    cx.new(|cx| Gate1Window {
-                        text_input,
-                        recent_keystrokes: Vec::new(),
-                        focus_handle: cx.focus_handle(),
-                    })
-                },
-            )
-            .unwrap();
+        cx.spawn(async move |cx| {
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(gpui::TitlebarOptions {
+                            title: Some("AloLite · GPUI Spike (Gate 1 IME)".into()),
+                            appears_transparent: false,
+                            traffic_light_position: None,
+                        }),
+                        ..Default::default()
+                    },
+                    |_, cx| {
+                        let text_input = cx.new(|cx| {
+                            TextInput::new(cx, "Nhấp vào đây và gõ thử câu tiếng Việt bên trên...")
+                        });
+                        cx.new(|cx| Gate1Window {
+                            text_input,
+                            recent_keystrokes: Vec::new(),
+                            focus_handle: cx.focus_handle(),
+                        })
+                    },
+                )
+                .await
+                .unwrap();
 
-        let view = window.update(cx, |_, _, cx| cx.entity()).unwrap();
-        cx.observe_keystrokes(move |ev, _, cx| {
-            view.update(cx, |view, cx| {
-                view.recent_keystrokes.push(ev.keystroke.clone());
-                cx.notify();
-            })
+            let view = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+            let _ = cx.update(|cx| {
+                cx.observe_keystrokes(move |ev, _, cx| {
+                    view.update(cx, |view, cx| {
+                        view.recent_keystrokes.push(ev.keystroke.clone());
+                        cx.notify();
+                    });
+                })
+                .detach();
+            });
+
+            window
+                .update(cx, |view, window, cx| {
+                    let handle = view.text_input.read(cx).focus_handle.clone();
+                    window.focus(&handle, cx);
+                })
+                .unwrap();
         })
         .detach();
-
-        window
-            .update(cx, |view, window, cx| {
-                let handle = view.text_input.read(cx).focus_handle.clone();
-                window.focus(&handle);
-            })
-            .unwrap();
     });
 }
