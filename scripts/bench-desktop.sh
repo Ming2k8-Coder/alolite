@@ -98,7 +98,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [[ -x /usr/bin/time ]]; then
-  ALOLITE_BENCH=1 /usr/bin/time -v -o "$TIME_FILE" "$BIN" >"$LOG_FILE" 2>&1 &
+  ALOLITE_BENCH=1 ALOLITE_LOG="${ALOLITE_LOG:-bench:info,*:warn}" /usr/bin/time -v -o "$TIME_FILE" "$BIN" >"$LOG_FILE" 2>&1 &
   WRAPPER_PID=$!
   for _ in $(seq 1 40); do
     CHILD_PID=$(pgrep -P "$WRAPPER_PID" 2>/dev/null | head -n1 || true)
@@ -112,7 +112,7 @@ if [[ -x /usr/bin/time ]]; then
     APP_PID="$WRAPPER_PID"
   fi
 else
-  ALOLITE_BENCH=1 "$BIN" >"$LOG_FILE" 2>&1 &
+  ALOLITE_BENCH=1 ALOLITE_LOG="${ALOLITE_LOG:-bench:info,*:warn}" "$BIN" >"$LOG_FILE" 2>&1 &
   WRAPPER_PID=$!
   APP_PID="$WRAPPER_PID"
 fi
