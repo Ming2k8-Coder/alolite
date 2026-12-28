@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Mic,
   MicOff,
+  Monitor,
   PhoneCall,
   PhoneOff,
   PictureInPicture2,
@@ -255,6 +256,7 @@ export function ActiveCallBar() {
   const isMuted = useCallStore((s) => s.isMuted);
   const isVideo = useCallStore((s) => s.isVideo);
   const isCameraEnabled = useCallStore((s) => s.isCameraEnabled);
+  const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const isPip = useCallStore((s) => s.isPip);
   const pipDismissed = useCallStore((s) => s.pipDismissed);
   const nativePipOpen = useCallStore((s) => s.nativePipOpen);
@@ -337,6 +339,15 @@ export function ActiveCallBar() {
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
+    }
+  };
+
+  const handleToggleScreenShare = async () => {
+    try {
+      await getIpcClient().setCallScreenShareEnabled(!isScreenSharing);
+    } catch (err) {
+      console.error("Failed to toggle screen share:", err);
+      showToast("Không thể bật/tắt chia sẻ màn hình", "error");
     }
   };
 
@@ -485,6 +496,27 @@ export function ActiveCallBar() {
               {nativePipOpen
                 ? "Thu cửa sổ cuộc gọi nổi về ứng dụng"
                 : "Tách ra cửa sổ nổi ngoài ứng dụng"}
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant={isScreenSharing ? "secondary" : "ghost"}
+                  size="icon"
+                  aria-label={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                  aria-pressed={isScreenSharing}
+                  className="h-8 w-8"
+                  onClick={() => void handleToggleScreenShare()}
+                >
+                  <Monitor className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
             </TooltipContent>
           </Tooltip>
 

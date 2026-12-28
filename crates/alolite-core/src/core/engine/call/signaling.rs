@@ -315,6 +315,19 @@ impl CallManager {
         Ok(())
     }
 
+    pub async fn set_screen_share_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        let effects = {
+            let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            g.session
+                .apply(CallEvent::SetScreenShareEnabled { enabled })?
+        };
+        if effects.is_empty() {
+            return Ok(());
+        }
+        self.execute_call_effects(effects).await;
+        Ok(())
+    }
+
     pub async fn handle_signal_with_peer(
         self: &Arc<Self>,
         signal: CallSignalWireData,
@@ -600,6 +613,14 @@ impl CallManager {
                         drop(g);
                         self.emit_snapshot(None);
                     }
+                    CallEffect::ScreenShareChanged(enabled) => {
+                        let g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(ref handle) = g.media_handle {
+                            handle.send_cmd(MediaLoopCmd::SetScreenShareEnabled(enabled));
+                        }
+                        drop(g);
+                        self.emit_snapshot(None);
+                    }
                     CallEffect::CallFinished { reason, .. } => {
                         finished_reason = Some(reason);
                     }
@@ -719,7 +740,7 @@ impl CallManager {
                 g.session.sess_id().unwrap_or_default().to_string(),
                 g.session.peer_id().unwrap_or_default().to_string(),
                 g.session.is_muted(),
-                g.session.is_camera_enabled(),
+                g.session.is_camera_enabled() || g.session.is_screen_sharing(),
                 g.session.state() == CallState::Ending,
                 ExtendData {
                     server_addr,

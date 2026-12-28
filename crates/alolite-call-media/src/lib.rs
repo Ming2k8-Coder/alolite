@@ -9,6 +9,7 @@ pub mod limiter;
 pub mod media_timer;
 pub mod neteq;
 pub mod opus_codec;
+pub mod screen;
 pub mod teardown;
 pub mod video;
 pub mod wav_dump;
@@ -68,6 +69,9 @@ pub use neteq::{NetEq, NetEqConfig, PopOutcome};
 pub use opus_codec::{LibOpusDecoder, LibOpusEncoder};
 pub use opus_codec::{NullOpusDecoder, NullOpusEncoder, OpusDecoderBackend, OpusEncoderBackend};
 
+#[cfg(all(target_os = "linux", feature = "call"))]
+pub use screen::XdgPortalScreenCapture;
+pub use screen::{NullScreenCapture, ScreenCaptureBackend, ScreenCaptureInfo};
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub use video::V4l2FfmpegCamera;
 #[cfg(alolite_call_native)]
