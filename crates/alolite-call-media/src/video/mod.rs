@@ -13,6 +13,8 @@ pub mod pacer;
 pub mod types;
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 mod v4l2_camera;
+#[cfg(target_os = "linux")]
+pub mod vaapi_probe;
 
 pub use assembler::VideoAssembler;
 #[cfg(test)]
