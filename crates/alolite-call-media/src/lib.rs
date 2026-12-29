@@ -14,6 +14,7 @@ pub mod media_timer;
 pub mod neteq;
 pub mod opus_codec;
 pub mod pipewire_audio;
+pub mod ringtone;
 pub mod screen;
 pub mod teardown;
 pub mod video;
@@ -85,6 +86,10 @@ pub use pipewire_audio::{
 };
 #[cfg(all(alolite_call_native, target_os = "linux"))]
 pub use pipewire_audio::{PipeWireAudioBackend, PipeWireCapture, PipeWirePlayback};
+pub use ringtone::{
+    is_supported_ringtone_extension, resolve_ringtone_source, validate_custom_audio_path,
+    RingtoneSource, RingtoneValidationError, ALLOWED_RINGTONE_EXTENSIONS, MAX_RINGTONE_FILE_BYTES,
+};
 
 #[cfg(all(target_os = "linux", feature = "call"))]
 pub use screen::XdgPortalScreenCapture;
