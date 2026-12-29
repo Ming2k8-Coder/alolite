@@ -25,6 +25,7 @@ import { RowDivider, SectionHeading, SettingCard, SettingsSubView, SwitchRow } f
 import type { SettingsTabProps } from "../types";
 import { CaptureDelayControls } from "./utilities/capture-delay-controls";
 import { StorageUsagePanel } from "./utilities/storage-usage-panel";
+import { UserscriptsManagerPanel } from "./utilities/userscripts-manager-panel";
 
 const MATCH_MODE_OPTIONS = [
   { value: "contains", label: "Chứa từ khóa" },
@@ -686,6 +687,8 @@ export function UtilitiesTab({ settings, updateSettings }: SettingsTabProps) {
       </SettingCard>
 
       <StorageUsagePanel />
+
+      <UserscriptsManagerPanel />
 
       <SectionHeading>Chẩn đoán &amp; Báo lỗi</SectionHeading>
       <SettingCard>
