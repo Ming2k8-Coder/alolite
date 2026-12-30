@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   check-release:
-    name: Detect & Tag Release
+    name: Tag Release
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -36,7 +36,7 @@ jobs:
       - name: Setup Bun
         uses: ./.github/actions/setup-bun
 
-      - name: Detect and tag release
+      - name: Tag release
         id: detect
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -84,10 +84,16 @@ jobs:
       - name: Verify workspace versions align
         run: bun run version:check
 
-      - name: Download Linux Artifacts
+      - name: Download Linux x86-64-v2 Artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: alolite-linux-packages
+          name: alolite-linux-packages-x86-64-v2
+          path: release_assets
+
+      - name: Download Linux x86-64-v3 Artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: alolite-linux-packages-x86-64-v3
           path: release_assets
 
       - name: Download Windows Artifacts
@@ -100,7 +106,7 @@ jobs:
         run: ./scripts/generate-checksums.sh release_assets
 
       - name: Publish
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ needs.check-release.outputs.tag_name }}
           name: ${{ needs.check-release.outputs.tag_name }}

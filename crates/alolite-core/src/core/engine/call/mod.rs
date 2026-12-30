@@ -18,6 +18,9 @@ use alolite_protocol::call::signaling::{
 use alolite_protocol::call::{CallDirection, CallEndReason, CallSession, CallState};
 use alolite_protocol::session::Session;
 
+pub mod group_screen_share;
+pub mod group_session;
+pub mod group_sfu;
 mod media;
 mod signaling;
 #[cfg(test)]
@@ -49,6 +52,7 @@ pub struct CallSnapshot {
     pub is_held: bool,
     pub is_video: bool,
     pub is_camera_enabled: bool,
+    pub is_screen_sharing: bool,
     pub peer_muted: bool,
     pub started_at_ms: Option<i64>,
     pub end_reason: Option<String>,
@@ -81,6 +85,8 @@ pub(super) struct CallManagerState {
     pub(super) mic_test_handle: Option<MicTestHandle>,
     pub(super) audio_device_opened_count: usize,
     pub(super) ended_call_ids: std::collections::VecDeque<(u32, Instant)>,
+    pub(super) group_screen_share: group_screen_share::GroupScreenShareState,
+    pub(super) group_call: group_session::GroupCallRuntimeState,
 }
 
 impl CallManagerState {
@@ -266,6 +272,7 @@ fn snapshot_from_state(g: &CallManagerState, end_reason: Option<CallEndReason>) 
         is_held: g.session.is_held(),
         is_video: g.session.is_video(),
         is_camera_enabled: g.session.is_camera_enabled(),
+        is_screen_sharing: g.session.is_screen_sharing(),
         peer_muted: g.peer_muted,
         started_at_ms: g.started_at_ms,
         end_reason: end_reason.map(end_reason_label),
@@ -303,6 +310,7 @@ impl CallManager {
             is_held: snap.is_held,
             is_video: snap.is_video,
             is_camera_enabled: snap.is_camera_enabled,
+            is_screen_sharing: snap.is_screen_sharing,
             peer_muted: snap.peer_muted,
             started_at_ms: snap.started_at_ms,
             end_reason: snap.end_reason,
@@ -361,6 +369,10 @@ impl CoreEngine {
 
     pub async fn set_call_camera_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
         self.call_manager.set_camera_enabled(enabled).await
+    }
+
+    pub async fn set_call_screen_share_enabled(self: &Arc<Self>, enabled: bool) -> Result<()> {
+        self.call_manager.set_screen_share_enabled(enabled).await
     }
 
     /// `None` or `"default"` selects the first available camera device.
@@ -498,5 +510,32 @@ impl CoreEngine {
             .find(|(id, _, _)| id == peer_id)
             .map(|(_, name, _)| name.clone());
         (found_name, explicit_avatar)
+    }
+
+    pub fn parse_group_call_ws_event(
+        &self,
+        value: &serde_json::Value,
+    ) -> Option<alolite_protocol::call::group::GroupCallEvent> {
+        alolite_protocol::call::group::GroupCallEvent::from_ws_value(value)
+    }
+
+    pub fn push_group_sfu_pcm_frame(
+        &self,
+        mixer: &mut alolite_call_media::audio_mixer::PeerAudioMixer,
+        ssrc: u32,
+        pcm: Vec<i16>,
+    ) {
+        group_sfu::push_sfu_pcm_frame(mixer, ssrc, pcm);
+    }
+
+    pub async fn run_group_sfu_recv_loop(
+        &self,
+        socket: tokio::net::UdpSocket,
+        sfu_addr: SocketAddr,
+        srtp: alolite_protocol::call::srtp::SrtpContext,
+        tx: tokio::sync::mpsc::Sender<(u32, Vec<u8>)>,
+        shutdown: tokio::sync::watch::Receiver<bool>,
+    ) -> std::io::Result<()> {
+        group_sfu::run_sfu_recv_loop(socket, sfu_addr, srtp, tx, shutdown).await
     }
 }

@@ -3,15 +3,18 @@ pub use db::PrivateTempDir;
 mod hydration;
 mod migrations;
 
+pub mod export;
 pub mod importer;
 pub mod messages;
 pub mod models;
 pub mod outbox;
 pub mod pool;
 pub mod quick_messages;
+pub mod recalled;
 pub mod sync_ingest;
 pub mod thread_cache;
 pub mod threads;
+pub mod usage;
 
 pub use db::collect_history_db_paths;
 pub(crate) use db::is_in_memory_path;

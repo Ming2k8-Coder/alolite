@@ -78,7 +78,7 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> Idle
     Idle --> OutgoingRinging: start_call() -> 11300 (401)
-    Idle --> IncomingRinging: WS/Poll 401 -> 11301 (416) + 11302 (407)
+    Idle --> IncomingRinging: WS/Poll 401 -> 11302 (407)
     OutgoingRinging --> Connecting: Peer 402 (answer) -> InitZRTP + 11304 (408)
     OutgoingRinging --> Ending: cancel (11305) / 60s timeout
     IncomingRinging --> Connecting: answer_call(accept) -> 11303 (402) + InitZRTP
@@ -130,6 +130,11 @@ stateDiagram-v2
 | **ADV-2** | Second `401` from a different `callId` while `Active` or `Ringing`                                           | Reject 2nd call (`busy`) and keep active `CallSession` undisturbed (`INV-7`).                              |
 | **ADV-3** | Unauthenticated or malformed UDP packet (`0x7f` wrong `callId` or `senderRole == ownRole`, or bad SRTP HMAC) | Drop before jitter buffer or state mutation and increment redacted drop counter.                           |
 | **ADV-4** | User clicks "End Call" twice or peer `409` arrives simultaneously with local `end_call`                      | Transition `Active` to `Ending` to `Idle` idempotently; `END_CALL (0x03)` and audio/UDP teardown run once. |
+
+### Wire notes (verified 2026-12-28)
+
+- **SRTP key precedence (1-1 calls):** prefer 30-byte `zrtc_config.srtpKey` when present; fall back to the first 30 ASCII bytes of `sessId` only when omitted (implemented in `alolite-protocol/src/call/signaling.rs`).
+- **`11301` (`Request = 416`) is caller-only:** sending `11301` from the callee on `IncomingInvite` causes Zalo to return inner `error_code: -101` (invalid parameters) inside an HTTP `200` / outer `error_code: 0` envelope. Callees only reply with `11302` (`RingRing = 407`), and `dispatch_outbound_signal` only tears down `CallState::OutgoingRinging` calls if `11301` fails.
 
 ---
 

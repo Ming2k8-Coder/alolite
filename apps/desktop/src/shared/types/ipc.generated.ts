@@ -43,7 +43,7 @@ export type AccountPrivacySettings = {
 export type AccountProfile = {
 	uin: string,
 	display_name: string,
-	avatar: string | null,
+	avatar?: string | null,
 	last_active_ts: number,
 	is_current: boolean,
 };
@@ -145,7 +145,7 @@ export type AutoReplyRule = {
 export type BankCardPayload = {
 	account_id: string,
 	id: string,
-	bank_logo: string | null,
+	bank_logo?: string | null,
 	bank_name: string,
 	bank_number: string,
 	bin: string,
@@ -155,7 +155,7 @@ export type BankCardPayload = {
 };
 
 export type BizAccountInfo = {
-	description: string | null,
+	description?: string | null,
 	category: BusinessCategory,
 	address: string,
 	website: string,
@@ -166,8 +166,8 @@ export type BizAccountProfile = {
 	user_id: string,
 	pkg_id: number,
 	is_business: boolean,
-	biz: BizAccountInfo | null,
-	setting_start_page: BizStartPageSettings | null,
+	biz?: BizAccountInfo | null,
+	setting_start_page?: BizStartPageSettings | null,
 };
 
 export type BizStartPageSettings = {
@@ -175,7 +175,7 @@ export type BizStartPageSettings = {
 	enable_category: boolean,
 	enable_address: boolean,
 	cta_profile: number,
-	cta_catalog: string | null,
+	cta_catalog?: string | null,
 };
 
 export type BoardItemKind = "note" | "reminder" | "pinned_message" | "poll" | { unknown: number };
@@ -200,7 +200,7 @@ export type BoardTopic = {
 	accept_count: number,
 	reject_count: number,
 	my_response: number,
-	raw_params_json: string | null,
+	raw_params_json?: string | null,
 };
 
 export type BusinessCategory = "Other" | "RealEstate" | "TechnologyAndDevices" | "TravelAndHospitality" | "EducationAndTraining" | "ShoppingAndRetail" | "CosmeticsAndBeauty" | "RestaurantAndCafe" | "AutoAndMotorbike" | "FashionAndApparel" | "FoodAndBeverage" | "MediaAndEntertainment" | "InternalCommunications" | "Transportation" | "Telecommunications";
@@ -217,12 +217,12 @@ export type BusinessCommand = { type: "GetBizAccount"; payload: {
 } } | { type: "CreateCatalog"; payload: {
 	request_id: string,
 	catalog_name: string,
-	catalog_photo: string | null,
+	catalog_photo?: string | null,
 } } | { type: "UpdateCatalog"; payload: {
 	request_id: string,
 	catalog_id: string,
 	catalog_name: string,
-	catalog_photo: string | null,
+	catalog_photo?: string | null,
 } } | { type: "DeleteCatalog"; payload: {
 	request_id: string,
 	catalog_id: string,
@@ -300,7 +300,7 @@ export type CaptchaChallenge = {
 export type CardActionButton = {
 	action_id: string,
 	title: string,
-	href: string | null,
+	href?: string | null,
 	data?: string | null,
 };
 
@@ -310,8 +310,8 @@ export type CatalogItem = {
 	version: number,
 	owner_id: string,
 	is_default: boolean,
-	path: string | null,
-	catalog_photo: string | null,
+	path?: string | null,
+	catalog_photo?: string | null,
 	total_product: number,
 	created_time: number,
 };
@@ -379,10 +379,10 @@ export type ChatMessage = {
 export type ContactCardPayload = {
 	user_id: string,
 	display_name: string,
-	avatar: string | null,
-	phone: string | null,
-	qr_code_url: string | null,
-	href: string | null,
+	avatar?: string | null,
+	phone?: string | null,
+	qr_code_url?: string | null,
+	href?: string | null,
 };
 
 export type ConversationLabel = {
@@ -404,7 +404,7 @@ export type CoreBootstrapSnapshot = {
 	logged_in: boolean,
 	uin: string,
 	display_name: string,
-	avatar: string | null,
+	avatar?: string | null,
 	threads: Thread[],
 	contact_aliases: { [key in string]: string },
 	conversation_labels: ConversationLabelsSnapshot,
@@ -419,16 +419,16 @@ export type CoreBootstrapSnapshot = {
 	sync_running: boolean,
 	phone_sync_running: boolean,
 	inline_video_supported: boolean,
-	inline_video_reason: string | null,
+	inline_video_reason?: string | null,
 	voice_call_supported: boolean,
-	voice_call_reason: string | null,
+	voice_call_reason?: string | null,
 };
 
 export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; payload: {
 	phone: string,
 	pass: string,
-	captcha_token: string | null,
-	captcha_answer: string | null,
+	captcha_token?: string | null,
+	captcha_answer?: string | null,
 } } | { type: "RefreshCaptcha" } | { type: "Logout" } | { type: "SwitchAccount"; payload: {
 	target_uin: string,
 } } | { type: "AddNewAccount" } | { type: "DeleteSavedAccount"; payload: {
@@ -617,9 +617,9 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "SyncConversationLabels" } | { type: "SetThreadLabel"; payload: {
 	thread_id: string,
 	is_group: boolean,
-	label_id: number | null,
+	label_id?: number | null,
 } } | { type: "SaveLabelDefinition"; payload: {
-	id: number | null,
+	id?: number | null,
 	text: string,
 	emoji: string,
 	color: string,
@@ -637,7 +637,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	download_url: string,
 	asset_name: string,
 	target_version: string,
-	expected_sha256: string | null,
+	expected_sha256?: string | null,
 } } | { type: "SaveAutoreplyRules"; payload: {
 	rules: AutoReplyRule[],
 } } | { type: "SyncServerAutoReplyRules" } | { type: "CreateServerAutoReplyRule"; payload: {
@@ -658,12 +658,12 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	item_ids: number[],
 } } | { type: "StartCall"; payload: {
 	peer_id: string,
-	peer_name: string | null,
-	peer_avatar: string | null,
+	peer_name?: string | null,
+	peer_avatar?: string | null,
 } } | { type: "StartVideoCall"; payload: {
 	peer_id: string,
-	peer_name: string | null,
-	peer_avatar: string | null,
+	peer_name?: string | null,
+	peer_avatar?: string | null,
 } } | { type: "AnswerCall"; payload: {
 	accept: boolean,
 } } | { type: "EndCall" } | { type: "SetCallMuted"; payload: {
@@ -672,13 +672,15 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	held: boolean,
 } } | { type: "SetCallCameraEnabled"; payload: {
 	enabled: boolean,
+} } | { type: "SetCallScreenShareEnabled"; payload: {
+	enabled: boolean,
 } } | { type: "SetCallVideoPassthrough"; payload: {
 	enabled: boolean,
 } } | { type: "SetCallCameraDevice"; payload: {
-	camera_id: string | null,
+	camera_id?: string | null,
 } } | { type: "SetCallDevices"; payload: {
-	mic_id: string | null,
-	speaker_id: string | null,
+	mic_id?: string | null,
+	speaker_id?: string | null,
 } } | { type: "SetCallVolume"; payload: {
 	mic_pct: number,
 	speaker_pct: number,
@@ -688,10 +690,18 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	mic_pct: number,
 	speaker_pct: number,
 } } | { type: "StartCallMicTest"; payload: {
-	mic_id: string | null,
+	mic_id?: string | null,
 	auto_mic: boolean,
 	mic_pct: number,
-} } | { type: "StopCallMicTest" } | { type: "DeleteMessage"; payload: {
+} } | { type: "StopCallMicTest" } | { type: "StartGroupCall"; payload: {
+	group_id: string,
+	call_id: number,
+	member_ids: string[],
+	is_video: boolean,
+} } | { type: "LeaveGroupCall"; payload: {
+	group_id: string,
+	call_id: number,
+} } | { type: "DeleteMessage"; payload: {
 	to_id: string,
 	is_group: boolean,
 	msg: ChatMessage,
@@ -756,7 +766,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 	name: string,
 	gender: number,
 	dob: string,
-	status: string | null,
+	status?: string | null,
 } } | { type: "BlockUser"; payload: {
 	user_id: string,
 } } | { type: "UnblockUser"; payload: {
@@ -766,7 +776,7 @@ export type CoreCommand = { type: "RequestQr" } | { type: "LoginPassword"; paylo
 } } | { type: "ReportUser"; payload: {
 	user_id: string,
 	reason: number,
-	content: string | null,
+	content?: string | null,
 } };
 
 export type CoreErrorCode = "NotLoggedIn" | "CallAlreadyActive" | "BusinessAccountRequired" | "InvalidInput" | "NotFound" | "RateLimited" | "Network" | "Protocol" | "Storage" | "Internal";
@@ -783,22 +793,22 @@ export type CoreErrorReason = "invalid_catalog_id" | "invalid_catalog_name" | "c
 export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	request_id: number,
 	ok: boolean,
-	status_label: string | null,
-	error: string | null,
+	status_label?: string | null,
+	error?: string | null,
 } } | { type: "QrReady"; payload: {
 	qr_token: string,
 	qr_url: string,
 	qr_data_url: string,
 } } | { type: "QrScanned"; payload: {
 	name: string,
-	avatar: string | null,
+	avatar?: string | null,
 } } | { type: "QrExpired"; payload: {
 	message: string,
 	reason: AuthFailureReason,
 } } | { type: "LoginSuccess"; payload: {
 	name: string,
 	uin: string,
-	avatar: string | null,
+	avatar?: string | null,
 } } | { type: "LoginFailed"; payload: {
 	message: string,
 	reason: AuthFailureReason,
@@ -866,22 +876,22 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	items: GifItem[],
 	offset: number,
 	has_more: boolean,
-	error: string | null,
+	error?: string | null,
 } } | { type: "GifSearchResults"; payload: {
 	keyword: string,
 	items: GifItem[],
 	offset: number,
 	has_more: boolean,
-	error: string | null,
+	error?: string | null,
 } } | { type: "GifCategoriesLoaded"; payload: {
 	categories: GifCategory[],
-	error: string | null,
+	error?: string | null,
 } } | { type: "GifCategoryItemsLoaded"; payload: {
 	cate_id: number,
 	items: GifItem[],
 	offset: number,
 	has_more: boolean,
-	error: string | null,
+	error?: string | null,
 } } | { type: "LinkPreviewReady"; payload: {
 	meta: LinkMetadata,
 } } | { type: "PhoneLookupSuccess"; payload: {
@@ -893,7 +903,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "FriendStatusChecked"; payload: {
 	user_id: string,
 	status: FriendshipStatus,
-	online: [boolean, string] | null,
+	online?: [boolean, string] | null,
 } } | { type: "FriendRequestsLoaded"; payload: IncomingFriendRequest[] } | { type: "ContactAliasesSynced"; payload: {
 	aliases: { [key in string]: string },
 } } | { type: "ConversationLabelsSynced"; payload: {
@@ -944,7 +954,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	code: CoreErrorCode,
 } } | { type: "LocalDataWiped" } | { type: "AppDataReset" } | { type: "StatusUpdate"; payload: {
 	message: string,
-	code: CoreErrorCode | null,
+	code?: CoreErrorCode | null,
 } } | { type: "RefreshFinished"; payload: {
 	threads: number,
 	messages: number,
@@ -957,8 +967,8 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "UpdateCheckFinished"; payload: {
 	silent: boolean,
 	ok: boolean,
-	info: UpdateCheckResult | null,
-	error: string | null,
+	info?: UpdateCheckResult | null,
+	error?: string | null,
 } } | { type: "UpdateDownloadStatus"; payload: {
 	downloading: boolean,
 	message: string,
@@ -983,15 +993,15 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	added: number,
 	active_threads: number,
 	cancelled: boolean,
-	error: string | null,
-	code: CoreErrorCode | null,
+	error?: string | null,
+	code?: CoreErrorCode | null,
 	reason?: CoreErrorReason | null,
 	params?: { [key in string]: string } | null,
 } } | { type: "FileDownloaded"; payload: {
 	ok: boolean,
-	file_name: string | null,
-	path: string | null,
-	error: string | null,
+	file_name?: string | null,
+	path?: string | null,
+	error?: string | null,
 	reason?: CoreErrorReason | null,
 	params?: { [key in string]: string } | null,
 } } | { type: "LoggedOut" } | { type: "HistoryReachedStart"; payload: {
@@ -999,33 +1009,46 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 } } | { type: "ThreadHistoryPageLoaded"; payload: {
 	thread_id: string,
 	has_more_local: boolean,
-	next_before_ts: number | null,
-	next_before_msg_id: string | null,
+	next_before_ts?: number | null,
+	next_before_msg_id?: string | null,
 } } | { type: "AccountSwitched"; payload: {
 	uin: string,
 	name: string,
-	avatar: string | null,
+	avatar?: string | null,
 	threads: Thread[],
 	contact_aliases: { [key in string]: string },
 } } | { type: "CallStateChanged"; payload: {
 	phase: CallPhase,
-	call_id: number | null,
-	peer_id: string | null,
-	peer_name: string | null,
-	peer_avatar: string | null,
+	call_id?: number | null,
+	peer_id?: string | null,
+	peer_name?: string | null,
+	peer_avatar?: string | null,
 	is_incoming: boolean,
 	is_muted: boolean,
 	is_held: boolean,
 	is_video: boolean,
 	is_camera_enabled: boolean,
+	is_screen_sharing: boolean,
 	peer_muted: boolean,
-	started_at_ms: number | null,
-	end_reason: string | null,
+	started_at_ms?: number | null,
+	end_reason?: string | null,
 } } | { type: "CallAudioLevels"; payload: {
 	mic_level: number,
 	speaker_level: number,
 	mic_gain_pct: number,
 	speaker_gain_pct: number,
+} } | { type: "GroupScreenShareChanged"; payload: {
+	group_id?: string | null,
+	call_id?: number | null,
+	active_sharer_id?: string | null,
+	active_share_screen_id?: string | null,
+	conflict_sharer_id?: string | null,
+} } | { type: "GroupCallStateChanged"; payload: {
+	phase: string,
+	group_id?: string | null,
+	call_id?: number | null,
+	is_video: boolean,
+	participants: GroupCallParticipantDto[],
 } } | { type: "PollCreated"; payload: {
 	poll: PollDetail,
 } } | { type: "PollDetailLoaded"; payload: {
@@ -1040,7 +1063,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	poll_id: number,
 } } | { type: "PollActionFailed"; payload: {
 	action: string,
-	poll_id: number | null,
+	poll_id?: number | null,
 	error: string,
 	reason?: CoreErrorReason | null,
 	params?: { [key in string]: string } | null,
@@ -1064,7 +1087,7 @@ export type CoreEventDto = { type: "NotificationAuthorization"; payload: {
 	feature_disabled: boolean,
 } } | { type: "BoardActionFailed"; payload: {
 	action: string,
-	scope_id: string | null,
+	scope_id?: string | null,
 	error: string,
 	reason?: CoreErrorReason | null,
 	params?: { [key in string]: string } | null,
@@ -1103,10 +1126,10 @@ export type ECardPayload = {
 	title: string,
 	description: string,
 	preview_text: string,
-	thumb: string | null,
-	href: string | null,
-	layout_type: number | null,
-	card_type: string | null,
+	thumb?: string | null,
+	href?: string | null,
+	layout_type?: number | null,
+	card_type?: string | null,
 	actions: CardActionButton[],
 };
 
@@ -1133,6 +1156,15 @@ export type GroupBoardPage = {
 	pinned_topics: PinnedTopicEntry[],
 	board_version: number,
 	total_count: number,
+};
+
+export type GroupCallParticipantDto = {
+	id: string,
+	name: string,
+	avatar_url?: string | null,
+	muted: boolean,
+	video_enabled: boolean,
+	is_sharing_screen: boolean,
 };
 
 export type GroupPinAction = { op: "pin"; topic_id: string; topic_type: number } | { op: "unpin"; topic_id: string; board_version: number } | { op: "multi_unpin"; topic_ids: string[]; board_version: number } | { op: "reorder"; topic_ids: string[]; board_version: number };
@@ -1201,11 +1233,11 @@ export type ListGroupBoardRequest = {
 export type LocationCard = {
 	title: string,
 	description: string,
-	href: string | null,
-	thumb: string | null,
-	latitude: number | null,
-	longitude: number | null,
-	place_id: string | null,
+	href?: string | null,
+	thumb?: string | null,
+	latitude?: number | null,
+	longitude?: number | null,
+	place_id?: string | null,
 	is_user_location: boolean,
 	source_id: number,
 };
@@ -1216,9 +1248,9 @@ export type LogCleanupRequest = {
 	/**  Categories to clean. Empty defaults to `[App, Call, Crash]`. */
 	categories: LogCategory[],
 	/**  Delete files modified strictly older than `now - older_than_secs`. */
-	older_than_secs: number | null,
+	older_than_secs?: number | null,
 	/**  Delete files modified strictly before this Unix timestamp (seconds). */
-	before_unix_secs: number | null,
+	before_unix_secs?: number | null,
 	/**
 	 *  When true and active session logs match the filter, rotate handles cleanly before deleting
 	 *  and clear in-memory DevTools HTTP entries.
@@ -1240,12 +1272,12 @@ export type LogEntry = {
 	timestamp: string,
 	method: string,
 	url: string,
-	status: number | null,
+	status?: number | null,
 	latency_ms: number,
 	payload_preview: string,
-	decrypted_preview: string | null,
+	decrypted_preview?: string | null,
 	is_error: boolean,
-	error_msg: string | null,
+	error_msg?: string | null,
 };
 
 export type MessageDeleteTarget = "ForMe" | "GroupAdmin";
@@ -1256,16 +1288,16 @@ export type MuteControlEvent = {
 	thread_id: string,
 	is_group: boolean,
 	muted: boolean,
-	muted_until: number | null,
-	settings_until: number | null,
+	muted_until?: number | null,
+	settings_until?: number | null,
 };
 
 export type OaCardItem = {
 	title: string,
 	description: string,
-	thumb: string | null,
-	href: string | null,
-	action_id: string | null,
+	thumb?: string | null,
+	href?: string | null,
+	action_id?: string | null,
 };
 
 export type OaCardList = {
@@ -1284,7 +1316,7 @@ export type OneOnOneReminder = {
 	repeat: ReminderRepeatMode,
 	created_at: number,
 	updated_at: number,
-	raw_object_data_json: string | null,
+	raw_object_data_json?: string | null,
 };
 
 export type OutgoingMention = {
@@ -1303,9 +1335,9 @@ export type PersonalTodo = {
 	status: number,
 	assignees: string[],
 	watchers: string[],
-	to_uid: string | null,
+	to_uid?: string | null,
 	updated_at: number,
-	raw_extra_json: string | null,
+	raw_extra_json?: string | null,
 };
 
 export type PersonalTodoVerifyPage = {
@@ -1339,7 +1371,7 @@ export type PinnedTopicEntry = {
 	creator_id: string,
 	order: number,
 	created_at: number,
-	raw_params_json: string | null,
+	raw_params_json?: string | null,
 };
 
 export type PollDetail = {
@@ -1370,9 +1402,9 @@ export type PollOption = {
 export type PollRealtimeUpdate = {
 	poll_id: number,
 	group_id: string,
-	question: string | null,
+	question?: string | null,
 	action: PollUpdateAction,
-	detail: PollDetail | null,
+	detail?: PollDetail | null,
 };
 
 export type PollUpdateAction = "created" | "voted" | "option_added" | "ended" | "updated";
@@ -1386,7 +1418,7 @@ export type ProductCatalogItem = {
 	currency_unit: string,
 	description: string,
 	product_photos: string[],
-	path: string | null,
+	path?: string | null,
 	create_time: number,
 };
 
@@ -1401,7 +1433,7 @@ export type ProductDraft = {
 	product_name: string,
 	price: string,
 	description: string,
-	currency_unit: string | null,
+	currency_unit?: string | null,
 	product_photos: string[],
 };
 
@@ -1416,7 +1448,7 @@ export type ProductListQuery = {
 	limit: number,
 	page: number,
 	version_catalog: number,
-	last_product_id: string | null,
+	last_product_id?: string | null,
 };
 
 export type ProductMutationResult = {
@@ -1431,7 +1463,7 @@ export type ProductUpdateInput = {
 	product_name: string,
 	price: string,
 	description: string,
-	currency_unit: string | null,
+	currency_unit?: string | null,
 	product_photos: string[],
 	create_time: number,
 };
@@ -1665,7 +1697,7 @@ export type Thread = {
 	unread: UnreadState,
 };
 
-export type TwoFactorUpdateOutcome = { status: "completed"; enabled: boolean } | { status: "otp_required"; target_enabled: boolean; message: string | null; masked_target: string | null; expires_in_sec: number | null };
+export type TwoFactorUpdateOutcome = { status: "completed"; enabled: boolean } | { status: "otp_required"; target_enabled: boolean; message?: string | null; masked_target?: string | null; expires_in_sec?: number | null };
 
 export type UnreadPolicy = {
 	params_ext_present: boolean,
@@ -1700,10 +1732,10 @@ export type UpdateCheckResult = {
 	release_title: string,
 	release_notes: string,
 	html_url: string,
-	download_url: string | null,
-	asset_name: string | null,
+	download_url?: string | null,
+	asset_name?: string | null,
 	asset_size: number,
-	expected_sha256: string | null,
+	expected_sha256?: string | null,
 	published_at: string,
 };
 

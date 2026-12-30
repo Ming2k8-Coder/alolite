@@ -365,6 +365,9 @@ pub enum CoreCommand {
     SetCallCameraEnabled {
         enabled: bool,
     },
+    SetCallScreenShareEnabled {
+        enabled: bool,
+    },
     SetCallVideoPassthrough {
         enabled: bool,
     },
@@ -391,6 +394,16 @@ pub enum CoreCommand {
         mic_pct: u8,
     },
     StopCallMicTest,
+    StartGroupCall {
+        group_id: String,
+        call_id: u32,
+        member_ids: Vec<String>,
+        is_video: bool,
+    },
+    LeaveGroupCall {
+        group_id: String,
+        call_id: u32,
+    },
     DeleteMessage {
         to_id: String,
         is_group: bool,

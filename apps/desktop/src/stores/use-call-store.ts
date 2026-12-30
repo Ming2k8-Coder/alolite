@@ -1,5 +1,15 @@
-import type { CallStateSnapshot } from "./types";
-export type { CallStateSnapshot } from "./types";
+import type {
+  CallStateSnapshot,
+  GroupCallParticipant,
+  GroupCallStateSnapshot,
+  GroupScreenShareSnapshot,
+} from "./types";
+export type {
+  CallStateSnapshot,
+  GroupCallParticipant,
+  GroupCallStateSnapshot,
+  GroupScreenShareSnapshot,
+} from "./types";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { formatIpcError, getIpcClient } from "@/shared/api/ipc";
@@ -18,6 +28,7 @@ interface CallStoreState {
   isHeld: boolean;
   isVideo: boolean;
   isCameraEnabled: boolean;
+  isScreenSharing: boolean;
   isPip: boolean;
   pipDismissed: boolean;
   pipExpanded: boolean;
@@ -41,6 +52,11 @@ interface CallStoreState {
   speakerGainPct: number;
   voiceCallSupported: boolean;
   voiceCallReason: string | null;
+  groupParticipants: GroupCallParticipant[];
+  groupScreenShare: GroupScreenShareSnapshot | null;
+  setGroupParticipants: (participants: GroupCallParticipant[]) => void;
+  applyGroupCallState: (snapshot: GroupCallStateSnapshot) => void;
+  applyGroupScreenShare: (snapshot: GroupScreenShareSnapshot) => void;
   applyCallState: (snap: CallStateSnapshot) => void;
   setVideoStreamActive: (isLocal: boolean, active: boolean) => void;
   applyAudioLevels: (levels: {
@@ -92,6 +108,7 @@ export const useCallStore = create<CallStoreState>()(
     isHeld: false,
     isVideo: false,
     isCameraEnabled: false,
+    isScreenSharing: false,
     isPip: false,
     pipDismissed: false,
     pipExpanded: false,
@@ -115,24 +132,64 @@ export const useCallStore = create<CallStoreState>()(
     speakerGainPct: 100,
     voiceCallSupported: true,
     voiceCallReason: null,
+    groupParticipants: [],
+    groupScreenShare: null,
+
+    setGroupParticipants: (participants) =>
+      set((state) => {
+        const activeSharer = state.groupScreenShare?.active_sharer_id ?? null;
+        state.groupParticipants = activeSharer
+          ? participants.map((p) => ({ ...p, isSharingScreen: p.id === activeSharer }))
+          : participants;
+      }),
+
+    applyGroupCallState: (snapshot) =>
+      set((state) => {
+        if (snapshot.phase === "idle") {
+          state.groupParticipants = [];
+          state.groupScreenShare = null;
+          return;
+        }
+        const activeSharer = state.groupScreenShare?.active_sharer_id ?? null;
+        state.groupParticipants = snapshot.participants.map((p) => ({
+          id: p.id,
+          name: p.name,
+          avatarUrl: p.avatar_url ?? null,
+          muted: p.muted,
+          isSharingScreen: activeSharer !== null ? p.id === activeSharer : p.is_sharing_screen,
+        }));
+      }),
+
+    applyGroupScreenShare: (snapshot) =>
+      set((state) => {
+        const hasContext = Boolean(
+          snapshot.group_id || snapshot.call_id || snapshot.active_sharer_id,
+        );
+        state.groupScreenShare = hasContext ? snapshot : null;
+        const activeSharer = snapshot.active_sharer_id ?? null;
+        for (const p of state.groupParticipants) {
+          p.isSharingScreen = activeSharer !== null && p.id === activeSharer;
+        }
+      }),
 
     applyCallState: (snap) =>
       set((state) => {
         const callChanged = state.callId !== snap.call_id;
         state.phase = snap.phase;
-        state.callId = snap.call_id;
-        state.peerId = snap.peer_id;
-        state.peerName = snap.peer_name;
-        state.peerAvatar = snap.peer_avatar;
+        state.callId = snap.call_id ?? null;
+        state.peerId = snap.peer_id ?? null;
+        state.peerName = snap.peer_name ?? null;
+        state.peerAvatar = snap.peer_avatar ?? null;
         state.isIncoming = snap.is_incoming;
         state.isMuted = snap.is_muted;
         state.isHeld = snap.is_held;
         state.isVideo = snap.is_video;
         state.isCameraEnabled = snap.is_camera_enabled;
+        state.isScreenSharing = snap.is_screen_sharing;
         if (snap.phase === "idle" || snap.phase === "ending" || callChanged) {
           state.hasRemoteVideo = false;
           state.hasLocalVideo = false;
-        } else if (!snap.is_camera_enabled) {
+        } else if (!snap.is_camera_enabled && !snap.is_screen_sharing) {
           state.hasLocalVideo = false;
         }
         if (snap.phase === "idle" || callChanged) {
@@ -141,10 +198,12 @@ export const useCallStore = create<CallStoreState>()(
           state.pipExpanded = false;
           state.pipFullView = false;
           state.nativePipOpen = false;
+          state.groupParticipants = [];
+          state.groupScreenShare = null;
         }
         state.peerMuted = snap.peer_muted;
-        state.startedAtMs = snap.started_at_ms;
-        state.endReason = snap.end_reason;
+        state.startedAtMs = snap.started_at_ms ?? null;
+        state.endReason = snap.end_reason ?? null;
       }),
 
     setVideoStreamActive: (isLocal, active) =>
@@ -153,7 +212,7 @@ export const useCallStore = create<CallStoreState>()(
           return;
         }
         if (isLocal) {
-          state.hasLocalVideo = active && state.isCameraEnabled;
+          state.hasLocalVideo = active && (state.isCameraEnabled || state.isScreenSharing);
         } else {
           state.hasRemoteVideo = active;
         }
@@ -231,6 +290,7 @@ export const useCallStore = create<CallStoreState>()(
         state.isHeld = false;
         state.isVideo = false;
         state.isCameraEnabled = false;
+        state.isScreenSharing = false;
         state.isPip = false;
         state.pipDismissed = false;
         state.pipExpanded = false;
@@ -243,6 +303,8 @@ export const useCallStore = create<CallStoreState>()(
         state.endReason = null;
         state.micLevel = 0;
         state.speakerLevel = 0;
+        state.groupParticipants = [];
+        state.groupScreenShare = null;
       }),
 
     startCall: async (peerId, peerName, peerAvatar) => {

@@ -3,6 +3,7 @@ import {
   ExternalLink,
   Mic,
   MicOff,
+  Monitor,
   PhoneCall,
   PhoneOff,
   PictureInPicture2,
@@ -27,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 import { formatCallDuration } from "@/shared/utils/text";
 import { useCallStore, useMediaCacheStore, useUIStore } from "@/stores";
+import { GroupCallGrid, type GroupCallParticipant } from "./group-call-grid";
 import { VideoCallPip, isVideoCallPipVisible } from "./video-call-pip";
 
 export function getCallStatusText(phase: CallPhase, elapsedSecs: number, isMuted = false): string {
@@ -246,7 +248,11 @@ function CallAudioSettingsPopover() {
   );
 }
 
-export function ActiveCallBar() {
+export function ActiveCallBar({
+  groupParticipants,
+}: {
+  groupParticipants?: GroupCallParticipant[];
+} = {}) {
   const phase = useCallStore((s) => s.phase);
   const peerId = useCallStore((s) => s.peerId);
   const peerName = useCallStore((s) => s.peerName);
@@ -255,12 +261,16 @@ export function ActiveCallBar() {
   const isMuted = useCallStore((s) => s.isMuted);
   const isVideo = useCallStore((s) => s.isVideo);
   const isCameraEnabled = useCallStore((s) => s.isCameraEnabled);
+  const isScreenSharing = useCallStore((s) => s.isScreenSharing);
   const isPip = useCallStore((s) => s.isPip);
   const pipDismissed = useCallStore((s) => s.pipDismissed);
   const nativePipOpen = useCallStore((s) => s.nativePipOpen);
   const setPip = useCallStore((s) => s.setPip);
   const setNativePipOpen = useCallStore((s) => s.setNativePipOpen);
   const peerMuted = useCallStore((s) => s.peerMuted);
+  const groupScreenShareSharerId = useCallStore(
+    (s) => s.groupScreenShare?.active_sharer_id ?? null,
+  );
   const startedAtMs = useCallStore((s) => s.startedAtMs);
   const showToast = useUIStore((s) => s.showToast);
 
@@ -337,6 +347,15 @@ export function ActiveCallBar() {
     } catch (err) {
       console.error("Failed to toggle call mute:", err);
       showToast("Không thể đổi trạng thái mic", "error");
+    }
+  };
+
+  const handleToggleScreenShare = async () => {
+    try {
+      await getIpcClient().setCallScreenShareEnabled(!isScreenSharing);
+    } catch (err) {
+      console.error("Failed to toggle screen share:", err);
+      showToast("Không thể bật/tắt chia sẻ màn hình", "error");
     }
   };
 
@@ -493,6 +512,27 @@ export function ActiveCallBar() {
               render={
                 <Button
                   type="button"
+                  variant={isScreenSharing ? "secondary" : "ghost"}
+                  size="icon"
+                  aria-label={isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+                  aria-pressed={isScreenSharing}
+                  className="h-8 w-8"
+                  onClick={() => void handleToggleScreenShare()}
+                >
+                  <Monitor className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent>
+              {isScreenSharing ? "Dừng chia sẻ màn hình" : "Chia sẻ màn hình"}
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
                   variant={pipVisible ? "secondary" : "ghost"}
                   size="icon"
                   aria-label={pipVisible ? "Ẩn cửa sổ video nổi" : "Hiện cửa sổ video nổi"}
@@ -524,6 +564,9 @@ export function ActiveCallBar() {
           </Button>
         </div>
       </div>
+      {groupParticipants && groupParticipants.length > 0 && (
+        <GroupCallGrid participants={groupParticipants} activeSharerId={groupScreenShareSharerId} />
+      )}
       <VideoCallPip elapsedSecs={elapsedSecs} />
     </>
   );
